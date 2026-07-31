@@ -17,6 +17,21 @@ async function currentProfile(email: string) {
   return profile ?? null;
 }
 
+function hasValidImageSignature(type: string, bytes: Uint8Array) {
+  if (type === "image/jpeg") {
+    return bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+  }
+  if (type === "image/png") {
+    const png = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+    return bytes.length >= png.length && png.every((value, index) => bytes[index] === value);
+  }
+  if (type === "image/webp") {
+    const text = new TextDecoder("ascii").decode(bytes.slice(0, 12));
+    return bytes.length >= 12 && text.startsWith("RIFF") && text.slice(8, 12) === "WEBP";
+  }
+  return false;
+}
+
 export async function GET(request: Request) {
   const email = authenticatedEmail(request);
   if (!email) return new Response("Unauthorized", { status: 401 });
@@ -29,8 +44,9 @@ export async function GET(request: Request) {
 
   const headers = new Headers();
   object.writeHttpMetadata(headers);
-  headers.set("Cache-Control", "private, max-age=300");
+  headers.set("Cache-Control", "private, no-store");
   headers.set("ETag", object.httpEtag);
+  headers.set("X-Content-Type-Options", "nosniff");
   return new Response(object.body, { headers });
 }
 
@@ -57,14 +73,28 @@ export async function POST(request: Request) {
     );
   }
 
+  const fileBuffer = await file.arrayBuffer();
+  if (!hasValidImageSignature(file.type, new Uint8Array(fileBuffer))) {
+    return Response.json({ error: "Die Datei ist kein gültiges Bild." }, { status: 400 });
+  }
+
   const extension = file.type === "image/png" ? "png" : file.type === "image/webp" ? "webp" : "jpg";
-  const key = `profiles/${profile.id}/avatar.${extension}`;
-  await getServerEnv().BUCKET.put(key, await file.arrayBuffer(), {
+  const key = `profiles/${profile.id}/avatar/${crypto.randomUUID()}.${extension}`;
+  const bucket = getServerEnv().BUCKET;
+  await bucket.put(key, fileBuffer, {
     httpMetadata: { contentType: file.type },
   });
 
   const updatedAt = new Date().toISOString();
   const db = getDb();
-  await db.update(profiles).set({ avatarKey: key, updatedAt }).where(eq(profiles.id, profile.id));
+  try {
+    await db.update(profiles).set({ avatarKey: key, updatedAt }).where(eq(profiles.id, profile.id));
+  } catch (error) {
+    await bucket.delete(key);
+    throw error;
+  }
+  if (profile.avatarKey && profile.avatarKey !== key) {
+    await bucket.delete(profile.avatarKey);
+  }
   return Response.json({ avatarUrl: `/api/profile/avatar?v=${encodeURIComponent(updatedAt)}` });
 }

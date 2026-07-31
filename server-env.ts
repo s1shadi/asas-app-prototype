@@ -11,6 +11,7 @@ export type AvatarBucket = {
     value: ArrayBuffer,
     options: { httpMetadata: { contentType: string } },
   ): Promise<unknown>;
+  delete(key: string): Promise<void>;
 };
 
 export type AsasServerEnv = {

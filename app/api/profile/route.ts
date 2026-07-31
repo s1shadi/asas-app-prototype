@@ -24,6 +24,8 @@ function isUniqueViolation(error: unknown) {
   return message.toLowerCase().includes("unique constraint");
 }
 
+const PRIVATE_JSON_HEADERS = { "Cache-Control": "private, no-store" };
+
 export async function GET(request: Request) {
   const email = authenticatedEmail(request);
   if (!email) {
@@ -32,7 +34,10 @@ export async function GET(request: Request) {
 
   const db = getDb();
   const [profile] = await db.select().from(profiles).where(eq(profiles.ownerEmail, email)).limit(1);
-  return Response.json({ profile: profile ? publicProfile(profile) : null });
+  return Response.json(
+    { profile: profile ? publicProfile(profile) : null },
+    { headers: PRIVATE_JSON_HEADERS },
+  );
 }
 
 export async function POST(request: Request) {
@@ -75,7 +80,10 @@ export async function POST(request: Request) {
       .set({ displayName, bio, updatedAt: new Date().toISOString() })
       .where(eq(profiles.id, existing.id))
       .returning();
-    return Response.json({ profile: publicProfile(updated) });
+    return Response.json(
+      { profile: publicProfile(updated) },
+      { headers: PRIVATE_JSON_HEADERS },
+    );
   }
 
   try {
@@ -90,7 +98,10 @@ export async function POST(request: Request) {
         updatedAt: new Date().toISOString(),
       })
       .returning();
-    return Response.json({ profile: publicProfile(created) }, { status: 201 });
+    return Response.json(
+      { profile: publicProfile(created) },
+      { status: 201, headers: PRIVATE_JSON_HEADERS },
+    );
   } catch (error) {
     if (isUniqueViolation(error)) {
       return Response.json({ error: "Dieser Username ist bereits vergeben." }, { status: 409 });

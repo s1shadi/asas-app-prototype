@@ -23,3 +23,17 @@ test("keeps Story Studio discoverable and accepts images and videos", async () =
   assert.match(source, /Story-Video erstellen/);
   assert.match(source, /APP_TOUR_STEPS/);
 });
+
+test("keeps private profile data out of the offline cache", async () => {
+  const serviceWorker = await readFile(new URL("../public/sw.js", import.meta.url), "utf8");
+  const profileRoute = await readFile(new URL("../app/api/profile/route.ts", import.meta.url), "utf8");
+  const avatarRoute = await readFile(
+    new URL("../app/api/profile/avatar/route.ts", import.meta.url),
+    "utf8",
+  );
+
+  assert.match(serviceWorker, /url\.pathname\.startsWith\("\/api\/"\)/);
+  assert.match(profileRoute, /private, no-store/);
+  assert.match(avatarRoute, /hasValidImageSignature/);
+  assert.match(avatarRoute, /X-Content-Type-Options/);
+});
