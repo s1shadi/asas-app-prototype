@@ -685,11 +685,17 @@ function CoachCard({
 }) {
   return (
     <aside className="coach-card">
-      <span>{label}</span>
-      <h2>{title}</h2>
-      <p>{copy}</p>
-      <button className="native-primary" onClick={onAction}>
-        {action}
+      <div className="coach-step">
+        <i aria-hidden="true" />
+        <span>{label}</span>
+      </div>
+      <div className="coach-copy">
+        <h2>{title}</h2>
+        <p>{copy}</p>
+      </div>
+      <button className="native-primary coach-action" onClick={onAction}>
+        <span>{action}</span>
+        <i aria-hidden="true">→</i>
       </button>
     </aside>
   );
@@ -733,13 +739,16 @@ function FocusSetupScreen({
           <p>{definition.description}</p>
         </div>
         <div className="requirements-sheet">
-          <strong>Vorgaben</strong>
-          <ul>
+          <strong>Das muss passen</strong>
+          <ul className="requirement-chips">
             {definition.requirements.map((requirement) => (
               <li key={requirement}>{requirement}</li>
             ))}
           </ul>
-          <p>{definition.purpose}</p>
+          <details className="focus-purpose">
+            <summary>Warum dieser Fokus?</summary>
+            <p>{definition.purpose}</p>
+          </details>
         </div>
       </section>
       <section className="native-form">
@@ -833,9 +842,9 @@ function OnboardingV2({
             <span>TAGE</span>
           </div>
           <p>DEIN ERSTER ZYKLUS</p>
-          <h1>Wir richten ASAS jetzt gemeinsam ein.</h1>
+          <h1>Dein System.<br />In 30 Tagen sichtbar.</h1>
           <span className="welcome-copy">
-            Du lernst jede Funktion dort kennen, wo du sie später benutzt.
+            Fokus, Check und Fortschritt – direkt in der App eingerichtet.
           </span>
         </section>
         <button className="native-primary" onClick={() => setStep(1)}>
@@ -856,7 +865,7 @@ function OnboardingV2({
           <div>
             <span>DEIN ZYKLUS</span>
             <h1>Noch nicht gestartet</h1>
-            <p>Nach der Einrichtung zeigt dir dieser Screen jeden Tag, was zählt.</p>
+            <p>Hier zählt nur der heutige Schritt.</p>
           </div>
         </section>
         <section className="native-group muted-preview">
@@ -865,8 +874,8 @@ function OnboardingV2({
         </section>
         <CoachCard
           label="1 · HEUTE"
-          title="Das ist dein Tagesbild."
-          copy="Hier siehst du deine drei Regeln, deinen Streak und am Abend den Daily Check."
+          title="Ein Blick. Klare Richtung."
+          copy="Drei Fokusse, dein Streak und der nächste Check."
           action="Zum Zyklus"
           onAction={() => setStep(2)}
         />
@@ -898,17 +907,17 @@ function OnboardingV2({
           label={step === 2 ? "2 · RAHMEN" : step === 4 ? "4 · FOKUSSE" : "8 · FERTIG"}
           title={
             step === 2
-              ? "Jeder Zyklus beginnt mit seinem Rahmen."
+              ? "Erst der Rahmen."
               : step === 4
-                ? "Jeder Fokus hat eine andere Aufgabe."
-                : "Deine drei Linien sind definiert."
+                ? "Drei Fokusse. Drei Aufgaben."
+                : "Dein Zyklus steht."
           }
           copy={
             step === 2
-              ? "Der Rahmenimpuls bestimmt, wie du die nächsten 30 Tage angehst. Öffne ihn jetzt."
+              ? "Er bestimmt, wie du die 30 Tage angehst."
               : step === 4
-                ? "Hauptfokus verändert. Stabilität trägt. Disziplin kontrolliert."
-                : "Jetzt siehst du, wie diese Regeln jeden Abend ausgewertet werden."
+                ? "Verändern. Stabilisieren. Kontrollieren."
+                : "Teste jetzt die tägliche Auswertung."
           }
           action={step === 2 ? "Rahmenimpuls öffnen" : step === 4 ? "Hauptfokus festlegen" : "Daily Check testen"}
           onAction={action}
@@ -929,15 +938,20 @@ function OnboardingV2({
           <div className="frame-detail-mark">◇</div>
           <span>RAHMENIMPULS · ZYKLUS 01</span>
           <h1>{FRAME_IMPULSE.title}</h1>
-          {FRAME_IMPULSE.lines.map((line, index) => (
-            <p className={index === 0 || index === 3 ? "emphasis" : ""} key={line}>
-              {line}
-            </p>
-          ))}
+          <div className="frame-formula" aria-label="Bestehendes verdichten und sichtbar machen">
+            <span>BESTEHENDES</span>
+            <i>→</i>
+            <strong>VERDICHTEN</strong>
+            <i>→</i>
+            <span>SICHTBAR</span>
+          </div>
+          <p className="emphasis">{FRAME_IMPULSE.summary}</p>
+          <details className="frame-full-copy">
+            <summary>Impuls vollständig lesen</summary>
+            {FRAME_IMPULSE.lines.map((line) => <p key={line}>{line}</p>)}
+          </details>
         </section>
-        <p className="frame-anchor">
-          Dieser Impuls bleibt während des gesamten Zyklus in deiner Zyklusansicht sichtbar.
-        </p>
+        <p className="frame-anchor">Bleibt 30 Tage in deiner Zyklusansicht.</p>
       </TutorialShell>
     );
   }
@@ -991,7 +1005,7 @@ function OnboardingV2({
               <small>{score} PUNKTE</small>
             </div>
             <h1>{resultForScore(score)}</h1>
-            <p>So entsteht jeden Abend ein ehrlicher, vergleichbarer Datenpunkt.</p>
+            <p>Ein ehrlicher Datenpunkt. Jeden Abend.</p>
             <div className="score-scale">
               {[0, 35, 75, 100].map((value) => <i className={score === value ? "active" : ""} key={value}>{value}</i>)}
             </div>
@@ -1009,6 +1023,7 @@ function OnboardingV2({
           <div><span>CHECK-STREAK</span><strong>7</strong><small>TAGE</small></div>
           <div><span>UMSETZUNG</span><strong>75</strong><small>%</small></div>
         </section>
+        <TrajectoryChart preview />
         <section className="native-raster">
           <header><strong>30 Tage</strong><span>Zyklus 01</span></header>
           <div>{Array.from({ length: 30 }, (_, index) => <i className={index < 7 ? `done d${index}` : ""} key={index}>{index + 1}</i>)}</div>
@@ -1019,8 +1034,8 @@ function OnboardingV2({
         </section>
         <CoachCard
           label="10 · FORTSCHRITT"
-          title="Hier wird deine Strecke sichtbar."
-          copy="Streaks zeigen Kontinuität. Der Mirror wertet den ganzen Zyklus aus. Der Rang baut später auf abgeschlossenen Zyklen auf."
+          title="Deine Strecke wird sichtbar."
+          copy="Linie, Streak und 30-Tage-Mirror statt Bauchgefühl."
           action="Check-Zeit festlegen"
           onAction={() => setStep(11)}
         />
@@ -1048,7 +1063,7 @@ function OnboardingV2({
         <section className="settings-native-header">
           <span>DEIN RHYTHMUS</span>
           <h1>Wann endet dein Tag?</h1>
-          <p>Der Check öffnet zu deiner Zeit und schließt immer um 00:00 Uhr.</p>
+          <p>Du wählst den Start. 00:00 Uhr bleibt die Grenze.</p>
         </section>
         <section className="native-group settings-native-list">
           <label>
@@ -1075,8 +1090,8 @@ function OnboardingV2({
         </section>
         <CoachCard
           label="11 · PROFIL"
-          title="ASAS folgt deinem Tagesrhythmus."
-          copy="Die Check-Zeit bleibt für den laufenden Zyklus fest und kann im nächsten Zyklus neu gewählt werden."
+          title="Dein Rhythmus steht."
+          copy="Im nächsten Zyklus kannst du die Zeit neu wählen."
           action="Zyklus abschließen"
           onAction={() => setStep(12)}
         />
@@ -1347,7 +1362,7 @@ function ShareCard({
       context.fillRect(0, 0, canvas.width, canvas.height);
     }
 
-    context.fillStyle = "#2563eb";
+    context.fillStyle = "#2f6bff";
     context.fillRect(72, 104, 84, 8);
     context.fillStyle = "#f4f6f8";
     context.font = "700 54px Arial, sans-serif";
@@ -1445,6 +1460,73 @@ function ShareCard({
   );
 }
 
+function TrajectoryChart({
+  checks = [],
+  preview = false,
+}: {
+  checks?: DailyCheck[];
+  preview?: boolean;
+}) {
+  const values = preview
+    ? [35, 75, 75, 100, 75, 100, 100]
+    : checks
+        .filter((check) => check.status === "submitted")
+        .slice(-7)
+        .map((check) => check.score);
+  const plotValues = values.length ? values : [0];
+  const width = 320;
+  const height = 118;
+  const inset = 10;
+  const pointFor = (value: number, index: number) => {
+    const x =
+      plotValues.length === 1
+        ? inset
+        : inset + (index / (plotValues.length - 1)) * (width - inset * 2);
+    const y = height - inset - (value / 100) * (height - inset * 2);
+    return { x, y };
+  };
+  const points = plotValues.map(pointFor);
+  const line = points
+    .map((point, index) => `${index === 0 ? "M" : "L"}${point.x},${point.y}`)
+    .join(" ");
+  const area = `${line} L${points.at(-1)!.x},${height - inset} L${points[0].x},${height - inset} Z`;
+  const latest = values.at(-1) ?? 0;
+
+  return (
+    <section className="trajectory-card" aria-label="Umsetzungsverlauf der letzten sieben Checks">
+      <header>
+        <div>
+          <span>7-TAGE-LINIE</span>
+          <strong>{values.length ? "Umsetzung" : "Noch keine Checks"}</strong>
+        </div>
+        <b>{latest}%</b>
+      </header>
+      <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`Letzter Wert ${latest} Prozent`}>
+        <defs>
+          <linearGradient id="trajectory-area" x1="0" x2="0" y1="0" y2="1">
+            <stop offset="0" stopColor="currentColor" stopOpacity=".34" />
+            <stop offset="1" stopColor="currentColor" stopOpacity="0" />
+          </linearGradient>
+        </defs>
+        {[25, 50, 75, 100].map((value) => {
+          const y = height - inset - (value / 100) * (height - inset * 2);
+          return <line className="trajectory-gridline" x1={inset} x2={width - inset} y1={y} y2={y} key={value} />;
+        })}
+        {values.length > 0 && <path className="trajectory-area" d={area} />}
+        {values.length > 0 && <path className="trajectory-line" d={line} />}
+        {values.length > 0 && points.map((point, index) => (
+          <circle className={index === points.length - 1 ? "latest" : ""} cx={point.x} cy={point.y} r={index === points.length - 1 ? 4.5 : 2.5} key={`${point.x}-${point.y}`} />
+        ))}
+        {!values.length && <path className="trajectory-empty" d={`M${inset},${height - inset} L${width - inset},${height - inset}`} />}
+      </svg>
+      <footer>
+        <span>VOR 7 CHECKS</span>
+        <span>HEUTE</span>
+      </footer>
+    </section>
+  );
+}
+
 function TodayView({
   state,
   now,
@@ -1498,25 +1580,34 @@ function TodayView({
   return (
     <div className="view-stack">
       <section className="today-hero">
-        <div className="day-line">
-          <div>
-            <p>TAG</p>
-            <strong>{String(day).padStart(2, "0")}</strong>
-            <span>/ {CYCLE_LENGTH}</span>
-          </div>
+        <header className="today-hero-header">
+          <span>ZYKLUS 01</span>
           <time>{formatDay(today)}</time>
-        </div>
-        <div className="progress-track">
-          <i style={{ width: `${progress}%` }} />
+        </header>
+        <div className="today-core">
+          <div
+            className="today-day-orbit"
+            style={{ background: `conic-gradient(var(--blue-bright) ${progress}%, rgba(255,255,255,.12) 0)` }}
+          >
+            <div>
+              <strong>{String(day).padStart(2, "0")}</strong>
+              <span>VON {CYCLE_LENGTH}</span>
+            </div>
+          </div>
+          <div className="today-message">
+            <span>HEUTE</span>
+            <h1>{existing?.status === "submitted" ? resultForScore(existing.score) : "Linie halten."}</h1>
+            <p>Noch {formatDays(Math.max(0, CYCLE_LENGTH - day))}</p>
+          </div>
         </div>
         <div className="streak-row">
           <div>
-            <span>CHECK-STREAK</span>
-            <strong>{formatDays(streaks.checkIn.current)}</strong>
+            <span>CHECK</span>
+            <strong>{streaks.checkIn.current}<small> Tage</small></strong>
           </div>
           <div>
-            <span>UMSETZUNGS-STREAK</span>
-            <strong>{formatDays(streaks.implementation.current)}</strong>
+            <span>UMSETZUNG</span>
+            <strong>{streaks.implementation.current}<small> Tage</small></strong>
           </div>
         </div>
       </section>
@@ -1541,18 +1632,24 @@ function TodayView({
 
       <section className="focus-section">
         <div className="section-heading">
-          <p>HEUTE ENTSCHEIDEND</p>
-          <span>3 Fokusse</span>
+          <p>DEIN FOKUSDECK</p>
+          <span>Wischen →</span>
         </div>
-        {cycle.focuses.map((focus) => (
-          <article className={`today-focus ${focus.kind}`} key={focus.id}>
-            <span>{FOCUS_DEFINITIONS[focus.kind].shortTitle}</span>
-            <div>
-              <h2>{focus.name}</h2>
-              <p>{focus.dailyCriterion}</p>
-            </div>
-          </article>
-        ))}
+        <div className="focus-deck">
+          {cycle.focuses.map((focus, index) => (
+            <article className={`today-focus ${focus.kind}`} key={focus.id}>
+              <header>
+                <span>0{index + 1}</span>
+                <i>{FOCUS_DEFINITIONS[focus.kind].shortTitle}</i>
+              </header>
+              <div>
+                <h2>{focus.name}</h2>
+                <p>{focus.dailyCriterion}</p>
+              </div>
+              <footer>Heute eindeutig prüfbar</footer>
+            </article>
+          ))}
+        </div>
       </section>
 
       <section className="check-action-card">
@@ -1579,7 +1676,7 @@ function CycleView({ cycle }: { cycle: Cycle }) {
     <div className="view-stack">
       <section className="page-intro">
         <p className="eyebrow">DEIN 30-TAGE-ZYKLUS</p>
-        <h1>Eine Richtung, drei klare Linien.</h1>
+        <h1>Deine drei Linien.</h1>
         <p>
           {formatDay(cycle.startDay)} — {formatDay(cycle.endDay)}
         </p>
@@ -1592,28 +1689,31 @@ function CycleView({ cycle }: { cycle: Cycle }) {
           <p>{cycle.frameImpulse.summary}</p>
         </div>
       </section>
-      {cycle.focuses.map((focus) => (
-        <article className={`cycle-focus-card ${focus.kind}`} key={focus.id}>
-          <header>
-            <span>{FOCUS_DEFINITIONS[focus.kind].title.toUpperCase()}</span>
-            <i>GESPERRT</i>
-          </header>
-          <h2>{focus.name}</h2>
+      {cycle.focuses.map((focus, index) => (
+        <details className={`cycle-focus-card ${focus.kind}`} key={focus.id}>
+          <summary>
+            <span className="cycle-focus-index">0{index + 1}</span>
+            <div>
+              <small>{FOCUS_DEFINITIONS[focus.kind].title}</small>
+              <h2>{focus.name}</h2>
+            </div>
+            <i aria-hidden="true">⌄</i>
+          </summary>
           <dl>
             <div>
-              <dt>Startpunkt</dt>
+              <dt>Start</dt>
               <dd>{focus.startPoint}</dd>
             </div>
             <div>
-              <dt>Ziel an Tag 30</dt>
+              <dt>Tag 30</dt>
               <dd>{focus.goal}</dd>
             </div>
             <div>
-              <dt>Tägliches Kriterium</dt>
+              <dt>Heute erfüllt, wenn …</dt>
               <dd>{focus.dailyCriterion}</dd>
             </div>
           </dl>
-        </article>
+        </details>
       ))}
     </div>
   );
@@ -1631,9 +1731,10 @@ function ProgressView({ state, now }: { state: AppState; now: Date }) {
     <div className="view-stack">
       <section className="page-intro">
         <p className="eyebrow">FORTSCHRITT</p>
-        <h1>Deine bisherige Strecke.</h1>
-        <p>Nicht das Gefühl zählt. Sondern das, was du festgehalten hast.</p>
+        <h1>Deine Strecke.</h1>
+        <p>Festgehalten. Nicht gefühlt.</p>
       </section>
+      <TrajectoryChart checks={state.checks} />
       <section className="metric-grid">
         <article>
           <span>GESAMTUMSETZUNG</span>
