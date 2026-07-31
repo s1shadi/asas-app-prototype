@@ -567,20 +567,61 @@ function OnboardingFrame({
   );
 }
 
-type AppTab = "today" | "cycle" | "progress" | "profile";
+type PrimaryTab = "today" | "cycle" | "progress";
+type AppTab = PrimaryTab | "profile";
 
-function NativeTabBar({ active }: { active: AppTab }) {
-  const tabs: { id: AppTab; label: string }[] = [
+type AppIconName = PrimaryTab | "profile";
+
+function AppIcon({ name }: { name: AppIconName }) {
+  if (name === "today") {
+    return (
+      <svg aria-hidden="true" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="8.25" />
+        <path d="M12 7.5v4.75l3.1 1.9" />
+      </svg>
+    );
+  }
+
+  if (name === "cycle") {
+    return (
+      <svg aria-hidden="true" viewBox="0 0 24 24">
+        <path d="M18.8 8.1A7.7 7.7 0 0 0 5.4 6.8" />
+        <path d="M5.4 6.8V3.7M5.4 6.8h3.1" />
+        <path d="M5.2 15.9a7.7 7.7 0 0 0 13.4 1.3" />
+        <path d="M18.6 17.2v3.1M18.6 17.2h-3.1" />
+      </svg>
+    );
+  }
+
+  if (name === "progress") {
+    return (
+      <svg aria-hidden="true" viewBox="0 0 24 24">
+        <path d="M4.5 18.5h15" />
+        <path d="m6.5 15 3.25-3.5 2.8 2.2 4.95-6.2" />
+        <circle cx="17.5" cy="7.5" r="1" />
+      </svg>
+    );
+  }
+
+  return (
+    <svg aria-hidden="true" viewBox="0 0 24 24">
+      <circle cx="12" cy="8.25" r="3.25" />
+      <path d="M5.5 19c.8-3.1 3.1-4.8 6.5-4.8s5.7 1.7 6.5 4.8" />
+    </svg>
+  );
+}
+
+function NativeTabBar({ active }: { active: PrimaryTab }) {
+  const tabs: { id: PrimaryTab; label: string }[] = [
     { id: "today", label: "Heute" },
     { id: "cycle", label: "Zyklus" },
     { id: "progress", label: "Fortschritt" },
-    { id: "profile", label: "Profil" },
   ];
   return (
     <nav className="native-tabbar" aria-label="App-Bereiche">
       {tabs.map((tab) => (
         <div className={active === tab.id ? `active ${tab.id}` : tab.id} key={tab.id}>
-          <i aria-hidden="true" />
+          <AppIcon name={tab.id} />
           <span>{tab.label}</span>
         </div>
       ))}
@@ -598,7 +639,7 @@ function TutorialShell({
 }: {
   title: string;
   step: number;
-  activeTab?: AppTab;
+  activeTab?: PrimaryTab;
   onBack?: () => void;
   children: React.ReactNode;
   footer?: React.ReactNode;
@@ -945,7 +986,7 @@ function OnboardingV2({
         ) : (
           <section className="tutorial-result">
             <span>DEIN TESTERGEBNIS</span>
-            <div className="result-orbit">
+            <div className={`result-orbit score-${score}`}>
               <strong>{completed}/3</strong>
               <small>{score} PUNKTE</small>
             </div>
@@ -1003,7 +1044,7 @@ function OnboardingV2({
       }));
     };
     return (
-      <TutorialShell title="Profil" step={11} activeTab="profile" onBack={() => setStep(10)}>
+      <TutorialShell title="Einstellungen" step={11} onBack={() => setStep(10)}>
         <section className="settings-native-header">
           <span>DEIN RHYTHMUS</span>
           <h1>Wann endet dein Tag?</h1>
@@ -1202,7 +1243,10 @@ function DailyCheckFlow({
         ) : (
           <div className="check-summary">
             <p className="eyebrow">DEIN ERGEBNIS</p>
-            <div className="score-ring" style={{ "--score": `${score}%` } as React.CSSProperties}>
+            <div
+              className={`score-ring score-${score}`}
+              style={{ "--score": `${score}%` } as React.CSSProperties}
+            >
               <strong>{completed}/3</strong>
               <span>FOKUSSE</span>
             </div>
@@ -1501,7 +1545,7 @@ function TodayView({
           <span>3 Fokusse</span>
         </div>
         {cycle.focuses.map((focus) => (
-          <article className="today-focus" key={focus.id}>
+          <article className={`today-focus ${focus.kind}`} key={focus.id}>
             <span>{FOCUS_DEFINITIONS[focus.kind].shortTitle}</span>
             <div>
               <h2>{focus.name}</h2>
@@ -1549,7 +1593,7 @@ function CycleView({ cycle }: { cycle: Cycle }) {
         </div>
       </section>
       {cycle.focuses.map((focus) => (
-        <article className="cycle-focus-card" key={focus.id}>
+        <article className={`cycle-focus-card ${focus.kind}`} key={focus.id}>
           <header>
             <span>{FOCUS_DEFINITIONS[focus.kind].title.toUpperCase()}</span>
             <i>GESPERRT</i>
@@ -1785,7 +1829,7 @@ export default function AsasApp() {
   const [state, setState] = useState<AppState>(createInitialState);
   const [hydrated, setHydrated] = useState(false);
   const [realNow, setRealNow] = useState(() => new Date());
-  const [tab, setTab] = useState<"today" | "cycle" | "progress" | "profile">("today");
+  const [tab, setTab] = useState<AppTab>("today");
   const [checkOpen, setCheckOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
   const [resetOpen, setResetOpen] = useState(false);
@@ -1952,8 +1996,19 @@ export default function AsasApp() {
   return (
     <main className="app-shell">
       <header className="app-header">
-        <span className="wordmark">ASAS</span>
-        <span className="demo-badge">RANG —</span>
+        <button className="wordmark-button" onClick={() => setTab("today")}>
+          ASAS
+        </button>
+        <div className="app-header-actions">
+          <span className="rank-chip">Rang —</span>
+          <button
+            aria-label="Profil und Einstellungen"
+            className={tab === "profile" ? "profile-trigger active" : "profile-trigger"}
+            onClick={() => setTab("profile")}
+          >
+            <AppIcon name="profile" />
+          </button>
+        </div>
       </header>
       <section className="app-content">
         {tab === "today" && (
@@ -1979,14 +2034,13 @@ export default function AsasApp() {
           ["today", "Heute"],
           ["cycle", "Zyklus"],
           ["progress", "Fortschritt"],
-          ["profile", "Profil"],
         ].map(([id, label]) => (
           <button
             className={tab === id ? "active" : ""}
             key={id}
             onClick={() => setTab(id as typeof tab)}
           >
-            <i />
+            <AppIcon name={id as PrimaryTab} />
             <span>{label}</span>
           </button>
         ))}
