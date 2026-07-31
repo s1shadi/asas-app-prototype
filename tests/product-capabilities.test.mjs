@@ -1,0 +1,25 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import test from "node:test";
+
+test("reserves profiles in shared storage with a unique username index", async () => {
+  const manifest = JSON.parse(await readFile(new URL("../.openai/hosting.json", import.meta.url), "utf8"));
+  const migration = await readFile(
+    new URL("../drizzle/0000_dazzling_silk_fever.sql", import.meta.url),
+    "utf8",
+  );
+
+  assert.equal(manifest.d1, "DB");
+  assert.equal(manifest.r2, "BUCKET");
+  assert.match(migration, /CREATE UNIQUE INDEX `profiles_username_unique`/);
+  assert.match(migration, /CREATE UNIQUE INDEX `profiles_owner_email_unique`/);
+});
+
+test("keeps Story Studio discoverable and accepts images and videos", async () => {
+  const source = await readFile(new URL("../app/asas-app.tsx", import.meta.url), "utf8");
+
+  assert.match(source, /data-tour="story-studio"/);
+  assert.match(source, /accept="image\/\*,video\/\*"/);
+  assert.match(source, /Story-Video erstellen/);
+  assert.match(source, /APP_TOUR_STEPS/);
+});

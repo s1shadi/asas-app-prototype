@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   CYCLE_LENGTH,
   addDays,
@@ -59,6 +59,14 @@ type Draft = {
   notificationPermission: NotificationPermission | "unsupported";
 };
 
+type UserProfile = {
+  username: string;
+  displayName: string;
+  bio: string;
+  avatarUrl: string;
+  usernameLocked: boolean;
+};
+
 type AppState = {
   version: 2;
   status: "onboarding" | "active";
@@ -66,10 +74,20 @@ type AppState = {
   draft: Draft;
   cycle: Cycle | null;
   checks: DailyCheck[];
+  profile: UserProfile;
+  appTourCompleted: boolean;
   demo: { enabled: boolean; nowIso: string };
 };
 
 const FOCUS_KINDS: FocusKind[] = ["main", "stability", "discipline"];
+
+const EMPTY_PROFILE: UserProfile = {
+  username: "",
+  displayName: "",
+  bio: "",
+  avatarUrl: "",
+  usernameLocked: false,
+};
 
 const focusTemplate = (kind: FocusKind): Focus => ({
   id: `focus-${kind}`,
@@ -92,6 +110,8 @@ const createInitialState = (): AppState => ({
   },
   cycle: null,
   checks: [],
+  profile: { ...EMPTY_PROFILE },
+  appTourCompleted: false,
   demo: { enabled: false, nowIso: new Date().toISOString() },
 });
 
@@ -1293,18 +1313,29 @@ function ShareCard({
   check,
   cycleDay,
   streak,
+  username,
   onClose,
 }: {
   check: DailyCheck;
   cycleDay: number;
   streak: number;
+  username?: string;
   onClose: () => void;
 }) {
-  const [photo, setPhoto] = useState<string | null>(null);
-  const [rendered, setRendered] = useState<{ url: string; blob: Blob } | null>(
-    null,
-  );
+  const [media, setMedia] = useState<{
+    file: File;
+    url: string;
+    kind: "image" | "video";
+  } | null>(null);
+  const [rendered, setRendered] = useState<{
+    url: string;
+    blob: Blob;
+    kind: "image" | "video";
+    extension: string;
+    audioIncluded: boolean;
+  } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
 
   useEffect(
     () => () => {
@@ -1313,42 +1344,59 @@ function ShareCard({
     [rendered],
   );
 
-  const loadPhoto = (file?: File) => {
+  useEffect(
+    () => () => {
+      if (media) URL.revokeObjectURL(media.url);
+    },
+    [media],
+  );
+
+  const loadMedia = (file?: File) => {
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => setPhoto(String(reader.result));
-    reader.readAsDataURL(file);
+    const kind = file.type.startsWith("video/") ? "video" : file.type.startsWith("image/") ? "image" : null;
+    if (!kind) {
+      setError("Bitte wähle ein Bild oder Video aus.");
+      return;
+    }
+    if (kind === "video" && file.size > 150 * 1024 * 1024) {
+      setError("Das Video darf für den Prototyp maximal 150 MB groß sein.");
+      return;
+    }
+    if (media) URL.revokeObjectURL(media.url);
+    if (rendered) URL.revokeObjectURL(rendered.url);
+    setRendered(null);
+    setError("");
+    setMedia({ file, kind, url: URL.createObjectURL(file) });
   };
 
-  const generate = async () => {
-    setBusy(true);
+  const createCanvas = () => {
     const canvas = document.createElement("canvas");
     canvas.width = 1080;
     canvas.height = 1920;
     const context = canvas.getContext("2d");
-    if (!context) {
-      setBusy(false);
-      return;
-    }
+    if (!context) throw new Error("Canvas wird auf diesem Gerät nicht unterstützt.");
+    return { canvas, context };
+  };
 
+  const drawStory = (
+    context: CanvasRenderingContext2D,
+    source?: HTMLImageElement | HTMLVideoElement,
+  ) => {
+    const canvas = context.canvas;
     const background = context.createLinearGradient(0, 0, 0, canvas.height);
-    background.addColorStop(0, "#151b25");
-    background.addColorStop(1, "#050608");
+    background.addColorStop(0, "#123a99");
+    background.addColorStop(1, "#05070d");
     context.fillStyle = background;
     context.fillRect(0, 0, canvas.width, canvas.height);
 
-    if (photo) {
-      const image = await new Promise<HTMLImageElement>((resolve, reject) => {
-        const nextImage = new Image();
-        nextImage.onload = () => resolve(nextImage);
-        nextImage.onerror = reject;
-        nextImage.src = photo;
-      });
-      const scale = Math.max(canvas.width / image.width, canvas.height / image.height);
-      const width = image.width * scale;
-      const height = image.height * scale;
+    if (source) {
+      const sourceWidth = source instanceof HTMLVideoElement ? source.videoWidth : source.naturalWidth;
+      const sourceHeight = source instanceof HTMLVideoElement ? source.videoHeight : source.naturalHeight;
+      const scale = Math.max(canvas.width / sourceWidth, canvas.height / sourceHeight);
+      const width = sourceWidth * scale;
+      const height = sourceHeight * scale;
       context.drawImage(
-        image,
+        source,
         (canvas.width - width) / 2,
         (canvas.height - height) / 2,
         width,
@@ -1367,6 +1415,13 @@ function ShareCard({
     context.fillStyle = "#f4f6f8";
     context.font = "700 54px Arial, sans-serif";
     context.fillText("ASAS", 72, 184);
+    if (username) {
+      context.fillStyle = "rgba(244, 246, 248, .62)";
+      context.font = "600 28px Arial, sans-serif";
+      context.textAlign = "right";
+      context.fillText(`@${username}`, canvas.width - 72, 184);
+      context.textAlign = "left";
+    }
 
     context.fillStyle = "rgba(244, 246, 248, .7)";
     context.font = "600 34px Arial, sans-serif";
@@ -1387,21 +1442,125 @@ function ShareCard({
     context.fillStyle = "rgba(244, 246, 248, .4)";
     context.font = "500 26px Arial, sans-serif";
     context.fillText("Fortschritt sichtbar machen.", 72, 1800);
+  };
+
+  const setRenderedBlob = (
+    blob: Blob,
+    kind: "image" | "video",
+    extension: string,
+    audioIncluded: boolean,
+  ) => {
+    if (rendered) URL.revokeObjectURL(rendered.url);
+    setRendered({ blob, kind, extension, audioIncluded, url: URL.createObjectURL(blob) });
+  };
+
+  const generateImage = async () => {
+    const { canvas, context } = createCanvas();
+    let image: HTMLImageElement | undefined;
+    if (media?.kind === "image") {
+      image = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const nextImage = new Image();
+        nextImage.onload = () => resolve(nextImage);
+        nextImage.onerror = reject;
+        nextImage.src = media.url;
+      });
+    }
+    drawStory(context, image);
 
     const blob = await new Promise<Blob | null>((resolve) =>
       canvas.toBlob(resolve, "image/png", 0.94),
     );
-    if (blob) {
-      if (rendered) URL.revokeObjectURL(rendered.url);
-      setRendered({ blob, url: URL.createObjectURL(blob) });
+    if (!blob) throw new Error("Die Story-Karte konnte nicht erstellt werden.");
+    setRenderedBlob(blob, "image", "png", false);
+  };
+
+  const generateVideo = async () => {
+    if (!media || media.kind !== "video") return;
+    if (!("MediaRecorder" in window)) {
+      throw new Error("Dein Browser kann Videos noch nicht direkt verarbeiten.");
     }
-    setBusy(false);
+
+    const { canvas, context } = createCanvas();
+    const video = document.createElement("video");
+    video.src = media.url;
+    video.preload = "auto";
+    video.playsInline = true;
+    video.muted = true;
+    await new Promise<void>((resolve, reject) => {
+      video.onloadeddata = () => resolve();
+      video.onerror = () => reject(new Error("Das Video konnte nicht geladen werden."));
+    });
+
+    const canvasStream = canvas.captureStream(30);
+    const capturable = video as HTMLVideoElement & {
+      captureStream?: () => MediaStream;
+      webkitCaptureStream?: () => MediaStream;
+    };
+    const sourceStream = capturable.captureStream?.() ?? capturable.webkitCaptureStream?.();
+    const audioTracks = sourceStream?.getAudioTracks() ?? [];
+    audioTracks.forEach((track) => canvasStream.addTrack(track));
+
+    const mimeType = [
+      "video/mp4;codecs=avc1.42E01E",
+      "video/mp4",
+      "video/webm;codecs=vp9",
+      "video/webm",
+    ].find((type) => MediaRecorder.isTypeSupported(type));
+    const recorder = new MediaRecorder(canvasStream, {
+      ...(mimeType ? { mimeType } : {}),
+      videoBitsPerSecond: 8_000_000,
+    });
+    const chunks: Blob[] = [];
+    const stopped = new Promise<Blob>((resolve, reject) => {
+      recorder.ondataavailable = (event) => {
+        if (event.data.size) chunks.push(event.data);
+      };
+      recorder.onerror = () => reject(new Error("Die Video-Verarbeitung wurde abgebrochen."));
+      recorder.onstop = () => resolve(new Blob(chunks, { type: recorder.mimeType || "video/webm" }));
+    });
+
+    video.currentTime = 0;
+    drawStory(context, video);
+    recorder.start(250);
+    await video.play();
+    const maxDuration = Math.min(Number.isFinite(video.duration) ? video.duration : 15, 15);
+    await new Promise<void>((resolve) => {
+      const drawFrame = () => {
+        drawStory(context, video);
+        if (video.ended || video.currentTime >= maxDuration) {
+          video.pause();
+          if (recorder.state !== "inactive") recorder.stop();
+          resolve();
+          return;
+        }
+        requestAnimationFrame(drawFrame);
+      };
+      requestAnimationFrame(drawFrame);
+    });
+    const blob = await stopped;
+    const extension = blob.type.includes("mp4") ? "mp4" : "webm";
+    setRenderedBlob(blob, "video", extension, audioTracks.length > 0);
+    sourceStream?.getTracks().forEach((track) => track.stop());
+    canvasStream.getTracks().forEach((track) => track.stop());
+  };
+
+  const generate = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      if (media?.kind === "video") await generateVideo();
+      else await generateImage();
+    } catch (nextError) {
+      setError(nextError instanceof Error ? nextError.message : "Story konnte nicht erstellt werden.");
+    } finally {
+      setBusy(false);
+    }
   };
 
   const share = async () => {
     if (!rendered) return;
-    const file = new File([rendered.blob], `asas-tag-${cycleDay}.png`, {
-      type: "image/png",
+    const file = new File([rendered.blob], `asas-tag-${cycleDay}.${rendered.extension}`, {
+      type: rendered.blob.type,
     });
     if (navigator.share && navigator.canShare?.({ files: [file] })) {
       await navigator.share({ files: [file], title: `ASAS · Tag ${cycleDay}` });
@@ -1413,41 +1572,64 @@ function ShareCard({
       <section className="share-modal">
         <header>
           <div>
-            <p className="eyebrow">SHARE-KARTE</p>
-            <h2>Dein Fortschritt als Story.</h2>
+            <p className="eyebrow">STORY STUDIO</p>
+            <h2>Fortschritt auf deinem Content.</h2>
           </div>
           <button onClick={onClose} aria-label="Schließen">
             ×
           </button>
         </header>
         <p className="share-privacy">
-          Das Bild wird nur auf deinem Gerät verarbeitet. Fokusnamen und Ziele
-          erscheinen nicht auf der Karte.
+          Bild und Video werden nur auf deinem Gerät verarbeitet. Fokusnamen und
+          Ziele bleiben privat.
         </p>
         <label className="photo-input">
-          <span>{photo ? "Eigenes Bild ändern" : "Eigenes Bild wählen"}</span>
+          <span>{media ? "Medium ändern" : "Bild oder Video wählen"}</span>
+          <small>Video-Clips werden auf 15 Sekunden begrenzt.</small>
           <input
             type="file"
-            accept="image/*"
-            onChange={(event) => loadPhoto(event.target.files?.[0])}
+            accept="image/*,video/*"
+            onChange={(event) => loadMedia(event.target.files?.[0])}
           />
         </label>
-        {photo && (
-          // Blob/Data URLs stay local and cannot use the Next image optimizer.
-          // eslint-disable-next-line @next/next/no-img-element
-          <img className="photo-preview" src={photo} alt="Gewählter Hintergrund" />
+        {media && (
+          <div className="story-media-preview">
+            {media.kind === "video" ? (
+              <video src={media.url} controls playsInline muted loop aria-label="Gewähltes Story-Video" />
+            ) : (
+              // Blob URLs stay local and cannot use the Next image optimizer.
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={media.url} alt="Gewählter Story-Hintergrund" />
+            )}
+            <div className="story-preview-overlay">
+              <span>ASAS</span>
+              <div>
+                <small>TAG {String(cycleDay).padStart(2, "0")} / 30</small>
+                <strong>{check.completed}/3</strong>
+                <p>{resultForScore(check.score)}</p>
+              </div>
+            </div>
+          </div>
         )}
         <button className="primary-button" disabled={busy} onClick={generate}>
-          {busy ? "Karte wird erstellt …" : "Story-Karte erstellen"}
+          {busy ? "Story wird verarbeitet …" : media?.kind === "video" ? "Story-Video erstellen" : "Story-Bild erstellen"}
         </button>
+        {error && <p className="share-error" role="alert">{error}</p>}
         {rendered && (
           <div className="rendered-share">
-            {/* Canvas output is a temporary local Blob URL. */}
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={rendered.url} alt="Fertige ASAS Story-Karte" />
+            {rendered.kind === "video" ? (
+              <video src={rendered.url} controls playsInline aria-label="Fertiges ASAS Story-Video" />
+            ) : (
+              // Canvas output is a temporary local Blob URL.
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={rendered.url} alt="Fertiges ASAS Story-Bild" />
+            )}
+            {rendered.kind === "video" && !rendered.audioIncluded && (
+              <p>Dein Browser hat den Clip ohne Ton erstellt. Das Original bleibt unverändert.</p>
+            )}
             <div>
-              <a download={`asas-tag-${cycleDay}.png`} href={rendered.url}>
-                Bild speichern
+              <a download={`asas-tag-${cycleDay}.${rendered.extension}`} href={rendered.url}>
+                {rendered.kind === "video" ? "Video speichern" : "Bild speichern"}
               </a>
               {typeof navigator !== "undefined" && navigator.share && (
                 <button onClick={share}>Direkt teilen</button>
@@ -1527,16 +1709,144 @@ function TrajectoryChart({
   );
 }
 
+const APP_TOUR_STEPS: Array<{
+  target: string;
+  tab: AppTab;
+  title: string;
+  copy: string;
+}> = [
+  {
+    target: "today-hero",
+    tab: "today",
+    title: "Dein Tagesstatus",
+    copy: "Tag, verbleibende Strecke und deine aktuellen Streaks auf einen Blick.",
+  },
+  {
+    target: "focus-deck",
+    tab: "today",
+    title: "Deine drei Linien",
+    copy: "Wische durch deine Fokusse. Jede Karte zeigt, was heute eindeutig zählt.",
+  },
+  {
+    target: "daily-check",
+    tab: "today",
+    title: "Dein Daily Check",
+    copy: "Er öffnet zu deiner Uhrzeit und schließt um 00:00 Uhr.",
+  },
+  {
+    target: "story-studio",
+    tab: "today",
+    title: "Story Studio",
+    copy: "Lege deinen Fortschritt auf ein eigenes Bild oder einen Video-Clip.",
+  },
+  {
+    target: "tab-progress",
+    tab: "today",
+    title: "Deine Fortschrittszentrale",
+    copy: "Chart, 30-Tage-Raster, Mirror und später dein Rang leben hier.",
+  },
+  {
+    target: "profile",
+    tab: "today",
+    title: "Dein Profil",
+    copy: "Reserviere deinen Username, setze dein Bild und verwalte deinen Rhythmus.",
+  },
+];
+
+function AppTour({
+  active,
+  onComplete,
+  onTabChange,
+}: {
+  active: boolean;
+  onComplete: () => void;
+  onTabChange: (tab: AppTab) => void;
+}) {
+  const [stepIndex, setStepIndex] = useState(0);
+  const [rect, setRect] = useState<DOMRect | null>(null);
+  const step = APP_TOUR_STEPS[stepIndex];
+
+  useEffect(() => {
+    if (!active) return;
+    onTabChange(step.tab);
+    let frame = 0;
+    const timer = window.setTimeout(() => {
+      const target = document.querySelector<HTMLElement>(`[data-tour="${step.target}"]`);
+      if (!target) return;
+      target.scrollIntoView({ behavior: "smooth", block: "center" });
+      frame = window.requestAnimationFrame(() => {
+        frame = window.requestAnimationFrame(() => setRect(target.getBoundingClientRect()));
+      });
+    }, 90);
+    const updateRect = () => {
+      const target = document.querySelector<HTMLElement>(`[data-tour="${step.target}"]`);
+      if (target) setRect(target.getBoundingClientRect());
+    };
+    window.addEventListener("resize", updateRect);
+    window.addEventListener("scroll", updateRect, true);
+    return () => {
+      window.clearTimeout(timer);
+      window.cancelAnimationFrame(frame);
+      window.removeEventListener("resize", updateRect);
+      window.removeEventListener("scroll", updateRect, true);
+    };
+  }, [active, onTabChange, step]);
+
+  if (!active || !rect) return null;
+  const cardHeight = 205;
+  const cardTop =
+    rect.bottom + cardHeight + 18 < window.innerHeight
+      ? rect.bottom + 12
+      : Math.max(14, rect.top - cardHeight - 12);
+
+  const next = () => {
+    if (stepIndex === APP_TOUR_STEPS.length - 1) onComplete();
+    else {
+      setRect(null);
+      setStepIndex((current) => current + 1);
+    }
+  };
+
+  return (
+    <div className="app-tour" role="dialog" aria-modal="true" aria-label="ASAS App-Tutorial">
+      <div className="tour-shield" />
+      <div
+        className="tour-spotlight"
+        style={{
+          height: rect.height + 12,
+          left: Math.max(8, rect.left - 6),
+          top: rect.top - 6,
+          width: Math.min(window.innerWidth - 16, rect.width + 12),
+        }}
+      />
+      <section className="tour-card" style={{ top: cardTop }}>
+        <header>
+          <span>{stepIndex + 1} / {APP_TOUR_STEPS.length}</span>
+          <button onClick={onComplete}>Überspringen</button>
+        </header>
+        <h2>{step.title}</h2>
+        <p>{step.copy}</p>
+        <button className="tour-next" onClick={next}>
+          {stepIndex === APP_TOUR_STEPS.length - 1 ? "App öffnen" : "Weiter"}
+          <i aria-hidden="true">→</i>
+        </button>
+      </section>
+    </div>
+  );
+}
+
 function TodayView({
   state,
   now,
   onOpenCheck,
   onShare,
+  canShare,
 }: {
   state: AppState;
   now: Date;
   onOpenCheck: () => void;
   onShare: () => void;
+  canShare: boolean;
 }) {
   const cycle = state.cycle!;
   const today = dateKeyLocal(now);
@@ -1579,7 +1889,7 @@ function TodayView({
 
   return (
     <div className="view-stack">
-      <section className="today-hero">
+      <section className="today-hero" data-tour="today-hero">
         <header className="today-hero-header">
           <span>ZYKLUS 01</span>
           <time>{formatDay(today)}</time>
@@ -1612,6 +1922,23 @@ function TodayView({
         </div>
       </section>
 
+      <section className="cockpit-actions" aria-label="Schnellaktionen">
+        <button data-tour="story-studio" disabled={!canShare} onClick={onShare}>
+          <span className="cockpit-action-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24">
+              <rect x="3.5" y="5" width="12.5" height="14" rx="3" />
+              <path d="m16 10 4.5-2.5v9L16 14" />
+              <path d="M7 9.5h5M9.5 7v5" />
+            </svg>
+          </span>
+          <span>
+            <strong>Story Studio</strong>
+            <small>{canShare ? "Bild oder Video" : "Nach deinem ersten Check"}</small>
+          </span>
+          <i aria-hidden="true">›</i>
+        </button>
+      </section>
+
       {latestMissed && latestMissed.day === addDays(today, -1) && (
         <div className="missed-notice">
           <span>Gestern nicht abgegeben</span>
@@ -1630,7 +1957,7 @@ function TodayView({
         </section>
       )}
 
-      <section className="focus-section">
+      <section className="focus-section" data-tour="focus-deck">
         <div className="section-heading">
           <p>DEIN FOKUSDECK</p>
           <span>Wischen →</span>
@@ -1652,7 +1979,7 @@ function TodayView({
         </div>
       </section>
 
-      <section className="check-action-card">
+      <section className="check-action-card" data-tour="daily-check">
         <div>
           <p>DAILY CHECK</p>
           <span>
@@ -1730,9 +2057,9 @@ function ProgressView({ state, now }: { state: AppState; now: Date }) {
   return (
     <div className="view-stack">
       <section className="page-intro">
-        <p className="eyebrow">FORTSCHRITT</p>
-        <h1>Deine Strecke.</h1>
-        <p>Festgehalten. Nicht gefühlt.</p>
+        <p className="eyebrow">ZYKLUS · LIVE</p>
+        <h1>Fortschrittszentrale.</h1>
+        <p>Deine Umsetzung als klare Datenlage.</p>
       </section>
       <TrajectoryChart checks={state.checks} />
       <section className="metric-grid">
@@ -1837,12 +2164,101 @@ function ProfileView({
   state,
   update,
   onReset,
+  onRestartTour,
 }: {
   state: AppState;
   update: (recipe: (current: AppState) => AppState) => void;
   onReset: () => void;
+  onRestartTour: () => void;
 }) {
   const cycle = state.cycle!;
+  const profile = state.profile ?? EMPTY_PROFILE;
+  const [draft, setDraft] = useState<UserProfile>(profile);
+  const [profileStatus, setProfileStatus] = useState<"idle" | "loading" | "saving" | "saved">("loading");
+  const [profileError, setProfileError] = useState("");
+  const [avatarPreview, setAvatarPreview] = useState("");
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/profile", { cache: "no-store" })
+      .then(async (response) => {
+        const data = (await response.json()) as { profile?: UserProfile | null; error?: string };
+        if (!response.ok) throw new Error(data.error || "Profil konnte nicht geladen werden.");
+        if (!cancelled && data.profile) {
+          setDraft(data.profile);
+          update((current) => ({ ...current, profile: data.profile! }));
+        }
+      })
+      .catch((error) => {
+        if (!cancelled) setProfileError(error instanceof Error ? error.message : "Profil nicht erreichbar.");
+      })
+      .finally(() => {
+        if (!cancelled) setProfileStatus("idle");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [update]);
+
+  useEffect(
+    () => () => {
+      if (avatarPreview) URL.revokeObjectURL(avatarPreview);
+    },
+    [avatarPreview],
+  );
+
+  const saveProfile = async () => {
+    setProfileStatus("saving");
+    setProfileError("");
+    try {
+      const response = await fetch("/api/profile", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          username: draft.username,
+          displayName: draft.displayName,
+          bio: draft.bio,
+        }),
+      });
+      const data = (await response.json()) as { profile?: UserProfile; error?: string };
+      if (!response.ok || !data.profile) throw new Error(data.error || "Profil konnte nicht gespeichert werden.");
+      setDraft(data.profile);
+      update((current) => ({ ...current, profile: data.profile! }));
+      setProfileStatus("saved");
+    } catch (error) {
+      setProfileError(error instanceof Error ? error.message : "Profil konnte nicht gespeichert werden.");
+      setProfileStatus("idle");
+    }
+  };
+
+  const uploadAvatar = async (file?: File) => {
+    if (!file) return;
+    if (!profile.usernameLocked) {
+      setProfileError("Reserviere zuerst deinen Username und speichere das Profil.");
+      return;
+    }
+    if (avatarPreview) URL.revokeObjectURL(avatarPreview);
+    setAvatarPreview(URL.createObjectURL(file));
+    setProfileError("");
+    setProfileStatus("saving");
+    try {
+      const formData = new FormData();
+      formData.set("avatar", file);
+      const response = await fetch("/api/profile/avatar", { method: "POST", body: formData });
+      const data = (await response.json()) as { avatarUrl?: string; error?: string };
+      if (!response.ok || !data.avatarUrl) throw new Error(data.error || "Profilbild konnte nicht gespeichert werden.");
+      update((current) => ({
+        ...current,
+        profile: { ...(current.profile ?? EMPTY_PROFILE), avatarUrl: data.avatarUrl! },
+      }));
+      setAvatarPreview("");
+      setProfileStatus("saved");
+    } catch (error) {
+      setProfileError(error instanceof Error ? error.message : "Profilbild konnte nicht gespeichert werden.");
+      setProfileStatus("idle");
+    }
+  };
+
   const setDemoNow = (iso: string) =>
     update((current) => ({
       ...current,
@@ -1852,25 +2268,112 @@ function ProfileView({
 
   return (
     <div className="view-stack">
-      <section className="page-intro">
-        <p className="eyebrow">PROFIL & EINSTELLUNGEN</p>
-        <h1>Dein System bleibt bei dir.</h1>
-        <p>Alle Testdaten liegen ausschließlich auf diesem Gerät.</p>
-      </section>
-      <section className="settings-card">
-        <div>
-          <span>CHECK-ZEIT</span>
-          <strong>{cycle.checkTime} Uhr</strong>
+      <section className="profile-identity-card">
+        <div className="profile-avatar large">
+          {avatarPreview || profile.avatarUrl ? (
+            // Authenticated, device-local preview or same-origin profile image.
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={avatarPreview || profile.avatarUrl} alt="Dein ASAS Profilbild" />
+          ) : (
+            <span>{(draft.displayName || draft.username || "A").slice(0, 1).toUpperCase()}</span>
+          )}
+          <label aria-label="Profilbild ändern">
+            <span>+</span>
+            <input
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              onChange={(event) => uploadAvatar(event.target.files?.[0])}
+            />
+          </label>
         </div>
-        <small>Für diesen Zyklus festgelegt</small>
-      </section>
-      <section className="settings-card">
         <div>
-          <span>ZEITZONE</span>
-          <strong>{cycle.timezone}</strong>
+          <p className="eyebrow">DEIN PROFIL</p>
+          <h1>{profile.displayName || "Profil einrichten"}</h1>
+          <span>{profile.username ? `@${profile.username}` : "Noch ohne Username"}</span>
         </div>
-        <small>Bleibt 30 Tage unverändert</small>
       </section>
+
+      <section className="profile-editor">
+        <header>
+          <div>
+            <span>IDENTITÄT</span>
+            <strong>So erscheinst du in ASAS</strong>
+          </div>
+          {profileStatus === "saved" && <i>Gespeichert</i>}
+        </header>
+        <label>
+          <span>Anzeigename</span>
+          <input
+            value={draft.displayName}
+            maxLength={40}
+            placeholder="Dein Name"
+            onChange={(event) => setDraft((current) => ({ ...current, displayName: event.target.value }))}
+          />
+        </label>
+        <label>
+          <span>Username</span>
+          <div className="username-input">
+            <i>@</i>
+            <input
+              value={draft.username}
+              disabled={profile.usernameLocked}
+              maxLength={20}
+              autoCapitalize="none"
+              autoCorrect="off"
+              placeholder="deinname"
+              onChange={(event) =>
+                setDraft((current) => ({
+                  ...current,
+                  username: event.target.value.toLowerCase().replace(/[^a-z0-9._]/g, ""),
+                }))
+              }
+            />
+            {profile.usernameLocked && <b>Reserviert</b>}
+          </div>
+          <small>
+            {profile.usernameLocked
+              ? "Dieser Username ist dauerhaft deinem Konto zugeordnet."
+              : "3–20 Zeichen. Nach der ersten Reservierung nicht mehr änderbar."}
+          </small>
+        </label>
+        <label>
+          <span>Kurzbeschreibung</span>
+          <textarea
+            value={draft.bio}
+            maxLength={120}
+            rows={3}
+            placeholder="Woran arbeitest du gerade?"
+            onChange={(event) => setDraft((current) => ({ ...current, bio: event.target.value }))}
+          />
+          <small>{draft.bio.length}/120</small>
+        </label>
+        {profileError && <p className="profile-error" role="alert">{profileError}</p>}
+        <button className="primary-button" disabled={profileStatus === "saving" || profileStatus === "loading"} onClick={saveProfile}>
+          {profileStatus === "saving" ? "Wird gespeichert …" : profile.usernameLocked ? "Profil aktualisieren" : "Username reservieren"}
+        </button>
+      </section>
+
+      <section className="profile-control-grid">
+        <article>
+          <span>CHECK</span>
+          <strong>{cycle.checkTime}</strong>
+          <small>bis 00:00</small>
+        </article>
+        <article>
+          <span>ZYKLUS</span>
+          <strong>30</strong>
+          <small>Tage</small>
+        </article>
+      </section>
+
+      <section className="settings-card tutorial-replay-card">
+        <div>
+          <span>APP-TUTORIAL</span>
+          <strong>Funktionen erneut zeigen</strong>
+        </div>
+        <button onClick={onRestartTour}>Starten</button>
+      </section>
+
       <section className="demo-panel">
         <header>
           <div>
@@ -1919,6 +2422,10 @@ function ProfileView({
           </div>
         )}
       </section>
+      <section className="profile-privacy-note">
+        <span>PRIVAT</span>
+        <p>Fokusse, Daily Checks und Mirror-Daten bleiben in diesem Prototyp auf deinem Gerät. Nur Profil und reservierter Username werden synchronisiert.</p>
+      </section>
       <button className="danger-button" onClick={onReset}>
         Testdaten vollständig löschen
       </button>
@@ -1936,16 +2443,29 @@ export default function AsasApp() {
   const [resetOpen, setResetOpen] = useState(false);
   const lastReminderDay = useRef<string | null>(null);
 
-  const update = (recipe: (current: AppState) => AppState) => setState(recipe);
+  const update = useCallback(
+    (recipe: (current: AppState) => AppState) => setState(recipe),
+    [],
+  );
   const now = useMemo(
     () => (state.demo.enabled ? new Date(state.demo.nowIso) : realNow),
     [realNow, state.demo.enabled, state.demo.nowIso],
   );
 
   useEffect(() => {
-    loadState<AppState>()
+    loadState<Partial<AppState>>()
       .then((saved) => {
-        if (saved?.version === 2) setState(saved);
+        if (saved?.version === 2) {
+          setState((current) => ({
+            ...current,
+            ...saved,
+            profile: saved.profile ?? current.profile,
+            appTourCompleted: saved.appTourCompleted ?? false,
+            checks: saved.checks ?? current.checks,
+            draft: saved.draft ?? current.draft,
+            cycle: saved.cycle ?? current.cycle,
+          }));
+        }
       })
       .finally(() => setHydrated(true));
 
@@ -2039,6 +2559,7 @@ export default function AsasApp() {
       status: "active",
       cycle,
       checks: [],
+      appTourCompleted: false,
       demo: { enabled: false, nowIso: new Date().toISOString() },
     }));
   };
@@ -2085,9 +2606,9 @@ export default function AsasApp() {
   }
 
   const today = dateKeyLocal(now);
-  const todayCheck = visibleChecks.find(
-    (check) => check.day === today && check.status === "submitted",
-  );
+  const latestCheck = [...visibleChecks]
+    .reverse()
+    .find((check) => check.status === "submitted");
   const cycleDay = Math.max(
     1,
     Math.min(CYCLE_LENGTH, cycleDayFor(state.cycle.startDay, today)),
@@ -2103,11 +2624,29 @@ export default function AsasApp() {
         <div className="app-header-actions">
           <span className="rank-chip">Rang —</span>
           <button
+            aria-label="Story Studio öffnen"
+            className="story-trigger"
+            disabled={!latestCheck}
+            onClick={() => setShareOpen(true)}
+          >
+            <svg aria-hidden="true" viewBox="0 0 24 24">
+              <rect x="3.5" y="5" width="12.5" height="14" rx="3" />
+              <path d="m16 10 4.5-2.5v9L16 14" />
+            </svg>
+          </button>
+          <button
             aria-label="Profil und Einstellungen"
             className={tab === "profile" ? "profile-trigger active" : "profile-trigger"}
+            data-tour="profile"
             onClick={() => setTab("profile")}
           >
-            <AppIcon name="profile" />
+            {state.profile?.avatarUrl ? (
+              // Same-origin authenticated profile image.
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={state.profile.avatarUrl} alt="" />
+            ) : (
+              <AppIcon name="profile" />
+            )}
           </button>
         </div>
       </header>
@@ -2118,6 +2657,7 @@ export default function AsasApp() {
             now={now}
             onOpenCheck={() => setCheckOpen(true)}
             onShare={() => setShareOpen(true)}
+            canShare={Boolean(latestCheck)}
           />
         )}
         {tab === "cycle" && <CycleView cycle={state.cycle} />}
@@ -2127,6 +2667,10 @@ export default function AsasApp() {
             state={state}
             update={update}
             onReset={() => setResetOpen(true)}
+            onRestartTour={() => {
+              update((current) => ({ ...current, appTourCompleted: false }));
+              setTab("today");
+            }}
           />
         )}
       </section>
@@ -2138,6 +2682,7 @@ export default function AsasApp() {
         ].map(([id, label]) => (
           <button
             className={tab === id ? "active" : ""}
+            data-tour={`tab-${id}`}
             key={id}
             onClick={() => setTab(id as typeof tab)}
           >
@@ -2154,11 +2699,12 @@ export default function AsasApp() {
           onSubmit={submitCheck}
         />
       )}
-      {shareOpen && todayCheck && (
+      {shareOpen && latestCheck && (
         <ShareCard
-          check={todayCheck}
+          check={latestCheck}
           cycleDay={cycleDay}
           streak={streaks.checkIn.current}
+          username={state.profile?.username}
           onClose={() => setShareOpen(false)}
         />
       )}
@@ -2177,6 +2723,11 @@ export default function AsasApp() {
           </section>
         </div>
       )}
+      <AppTour
+        active={!state.appTourCompleted && !checkOpen && !shareOpen && !resetOpen}
+        onComplete={() => update((current) => ({ ...current, appTourCompleted: true }))}
+        onTabChange={setTab}
+      />
     </main>
   );
 }
