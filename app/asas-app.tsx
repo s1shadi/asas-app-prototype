@@ -15,12 +15,22 @@ import {
 } from "./lib/asas-logic.mjs";
 import { clearState, loadState, saveState } from "./lib/storage";
 
+type FocusKind = "main" | "stability" | "discipline";
+
 type Focus = {
   id: string;
+  kind: FocusKind;
   name: string;
   startPoint: string;
   goal: string;
   dailyCriterion: string;
+};
+
+type FrameImpulse = {
+  id: string;
+  title: string;
+  summary: string;
+  lines: string[];
 };
 
 type DailyCheck = {
@@ -38,6 +48,7 @@ type Cycle = {
   endDay: string;
   timezone: string;
   checkTime: string;
+  frameImpulse: FrameImpulse;
   focuses: Focus[];
 };
 
@@ -49,7 +60,7 @@ type Draft = {
 };
 
 type AppState = {
-  version: 1;
+  version: 2;
   status: "onboarding" | "active";
   onboardingStep: number;
   draft: Draft;
@@ -58,8 +69,11 @@ type AppState = {
   demo: { enabled: boolean; nowIso: string };
 };
 
-const focusTemplate = (index: number): Focus => ({
-  id: `focus-${index + 1}`,
+const FOCUS_KINDS: FocusKind[] = ["main", "stability", "discipline"];
+
+const focusTemplate = (kind: FocusKind): Focus => ({
+  id: `focus-${kind}`,
+  kind,
   name: "",
   startPoint: "",
   goal: "",
@@ -67,11 +81,11 @@ const focusTemplate = (index: number): Focus => ({
 });
 
 const createInitialState = (): AppState => ({
-  version: 1,
+  version: 2,
   status: "onboarding",
   onboardingStep: 0,
   draft: {
-    focuses: [0, 1, 2].map(focusTemplate),
+    focuses: FOCUS_KINDS.map(focusTemplate),
     checkTime: "21:00",
     startChoice: "today",
     notificationPermission: "default",
@@ -81,8 +95,105 @@ const createInitialState = (): AppState => ({
   demo: { enabled: false, nowIso: new Date().toISOString() },
 });
 
-const FRAME_IMPULSE =
-  "Dieser Zyklus ist kein Versuch, alles gleichzeitig zu verändern. Du legst drei klare Linien fest, denen du 30 Tage folgst. Entscheidend ist nicht, wie produktiv sich ein Tag anfühlt, sondern ob du deine eigenen Kriterien erfüllt hast.";
+const FRAME_IMPULSE: FrameImpulse = {
+  id: "verdichtung-01",
+  title: "Verdichtung",
+  summary: "Bestehendes gezielt weiterführen, statt Neues zu beginnen.",
+  lines: [
+    "Dieser Zyklus folgt dem Prinzip der Verdichtung.",
+    "Bestehende Vorhaben werden gezielt weitergeführt, anstatt neue zu beginnen.",
+    "Der Fokus liegt darauf, die Umsetzung zu erhöhen, nicht neue Ansätze hinzuzufügen.",
+    "Bewegung entsteht nicht durch mehr Ideen, sondern durch konsequente Umsetzung.",
+  ],
+};
+
+const FOCUS_DEFINITIONS: Record<
+  FocusKind,
+  {
+    title: string;
+    shortTitle: string;
+    role: string;
+    description: string;
+    purpose: string;
+    requirements: string[];
+    nameLabel: string;
+    namePlaceholder: string;
+    startLabel: string;
+    startPlaceholder: string;
+    goalLabel: string;
+    goalPlaceholder: string;
+    criterionLabel: string;
+    criterionPlaceholder: string;
+  }
+> = {
+  main: {
+    title: "Hauptfokus",
+    shortTitle: "Veränderung",
+    role: "Messbare Verschiebung",
+    description:
+      "Der Bereich, der sich innerhalb dieses Zyklus messbar verändern soll.",
+    purpose:
+      "Am Ende vergleichst du den Ausgangszustand mit dem Zustand nach 30 Tagen.",
+    requirements: [
+      "messbar definiert",
+      "im eigenen Einflussbereich",
+      "innerhalb von 30 Tagen realistisch veränderbar",
+      "klarer Ausgangspunkt",
+      "eindeutiger Zielwert",
+    ],
+    nameLabel: "Bereich",
+    namePlaceholder: "Was soll sich messbar verändern?",
+    startLabel: "Ausgangspunkt",
+    startPlaceholder: "Wo stehst du heute – konkret und messbar?",
+    goalLabel: "Zielwert an Tag 30",
+    goalPlaceholder: "Welche erkennbare Verschiebung soll entstehen?",
+    criterionLabel: "Täglicher Beitrag",
+    criterionPlaceholder: "Der Hauptfokus zählt heute als umgesetzt, wenn ich …",
+  },
+  stability: {
+    title: "Stabilitätsfokus",
+    shortTitle: "Stabilität",
+    role: "Struktur und Ausgleich",
+    description:
+      "Eine klar definierte Aktivität, die deinem Alltag Struktur und Ausgleich gibt.",
+    purpose: "Ziel ist nicht Fortschritt, sondern Stabilisierung.",
+    requirements: [
+      "regelmäßig umsetzbar",
+      "klar definiert",
+      "eindeutig festgelegt",
+      "unabhängig von Leistung oder Fortschritt",
+    ],
+    nameLabel: "Aktivität",
+    namePlaceholder: "Was stabilisiert deinen Alltag?",
+    startLabel: "Ausgangslage",
+    startPlaceholder: "Wie regelmäßig findet diese Aktivität aktuell statt?",
+    goalLabel: "Stabilität nach 30 Tagen",
+    goalPlaceholder: "Welcher verlässliche Zustand soll entstanden sein?",
+    criterionLabel: "Klare Tagesregel",
+    criterionPlaceholder: "Der Stabilitätsfokus zählt heute als umgesetzt, wenn ich …",
+  },
+  discipline: {
+    title: "Disziplinfokus",
+    shortTitle: "Disziplin",
+    role: "Kontrolle über das eigene Handeln",
+    description: "Eine bewusst gewählte Herausforderung mit einer einfachen Regel.",
+    purpose: "Erfüllt oder nicht erfüllt. Es gibt keine Ausnahmen.",
+    requirements: [
+      "vollständig im eigenen Einflussbereich",
+      "eindeutig mit Ja oder Nein prüfbar",
+      "für 30 Tage verbindlich",
+      "ohne Ausnahmen formuliert",
+    ],
+    nameLabel: "Herausforderung",
+    namePlaceholder: "Welche Handlung willst du kontrollieren?",
+    startLabel: "Aktueller Stand",
+    startPlaceholder: "Wie gehst du heute mit dieser Herausforderung um?",
+    goalLabel: "Zustand nach 30 Tagen",
+    goalPlaceholder: "Welche Kontrolle soll nach 30 Tagen sichtbar sein?",
+    criterionLabel: "Unverhandelbare Regel",
+    criterionPlaceholder: "Heute erfüllt, wenn ich ohne Ausnahme …",
+  },
+};
 
 const formatDay = (day: string) =>
   new Intl.DateTimeFormat("de-DE", {
@@ -105,6 +216,8 @@ const createLocalId = () => {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
 };
 
+// Kept temporarily for stored V1 flow reference while V2 test data is migrated.
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
 function Onboarding({
   state,
   update,
@@ -184,7 +297,7 @@ function Onboarding({
     return (
       <OnboardingFrame eyebrow="RAHMENIMPULS" progress={3} onBack={() => setStep(1)}>
         <h1>Dein Rahmen für die nächsten 30 Tage.</h1>
-        <blockquote>{FRAME_IMPULSE}</blockquote>
+        <blockquote>{FRAME_IMPULSE.summary}</blockquote>
         <div className="quiet-note">
           <span>Wichtig</span>
           <p>
@@ -454,6 +567,527 @@ function OnboardingFrame({
   );
 }
 
+type AppTab = "today" | "cycle" | "progress" | "profile";
+
+function NativeTabBar({ active }: { active: AppTab }) {
+  const tabs: { id: AppTab; label: string }[] = [
+    { id: "today", label: "Heute" },
+    { id: "cycle", label: "Zyklus" },
+    { id: "progress", label: "Fortschritt" },
+    { id: "profile", label: "Profil" },
+  ];
+  return (
+    <nav className="native-tabbar" aria-label="App-Bereiche">
+      {tabs.map((tab) => (
+        <div className={active === tab.id ? `active ${tab.id}` : tab.id} key={tab.id}>
+          <i aria-hidden="true" />
+          <span>{tab.label}</span>
+        </div>
+      ))}
+    </nav>
+  );
+}
+
+function TutorialShell({
+  title,
+  step,
+  activeTab,
+  onBack,
+  children,
+  footer,
+}: {
+  title: string;
+  step: number;
+  activeTab?: AppTab;
+  onBack?: () => void;
+  children: React.ReactNode;
+  footer?: React.ReactNode;
+}) {
+  return (
+    <main className="tutorial-app">
+      <header className="native-app-bar">
+        {onBack ? (
+          <button onClick={onBack} aria-label="Zurück">
+            ‹
+          </button>
+        ) : (
+          <span className="native-mark">A</span>
+        )}
+        <div>
+          <strong>{title}</strong>
+          <small>ASAS</small>
+        </div>
+        <span className="tutorial-count">{step}/12</span>
+      </header>
+      <div className="native-progress" aria-label={`Schritt ${step} von 12`}>
+        <i style={{ width: `${(step / 12) * 100}%` }} />
+      </div>
+      <section className="tutorial-scroll">{children}</section>
+      {footer && <footer className="tutorial-footer">{footer}</footer>}
+      {activeTab && <NativeTabBar active={activeTab} />}
+    </main>
+  );
+}
+
+function CoachCard({
+  label,
+  title,
+  copy,
+  action,
+  onAction,
+}: {
+  label: string;
+  title: string;
+  copy: string;
+  action: string;
+  onAction: () => void;
+}) {
+  return (
+    <aside className="coach-card">
+      <span>{label}</span>
+      <h2>{title}</h2>
+      <p>{copy}</p>
+      <button className="native-primary" onClick={onAction}>
+        {action}
+      </button>
+    </aside>
+  );
+}
+
+function FocusSetupScreen({
+  focus,
+  index,
+  updateFocus,
+  onBack,
+  onSave,
+}: {
+  focus: Focus;
+  index: number;
+  updateFocus: (field: keyof Focus, value: string) => void;
+  onBack: () => void;
+  onSave: () => void;
+}) {
+  const definition = FOCUS_DEFINITIONS[focus.kind];
+  const ready = [focus.name, focus.startPoint, focus.goal, focus.dailyCriterion].every(
+    (value) => value.trim().length >= 3,
+  );
+  return (
+    <TutorialShell
+      title={definition.title}
+      step={4 + index}
+      onBack={onBack}
+      footer={
+        <button className="native-primary" disabled={!ready} onClick={onSave}>
+          {definition.title} festlegen
+        </button>
+      }
+    >
+      <section className={`focus-definition ${focus.kind}`}>
+        <div className="focus-definition-icon" aria-hidden="true">
+          0{index + 1}
+        </div>
+        <div>
+          <span>{definition.role}</span>
+          <h1>{definition.shortTitle}</h1>
+          <p>{definition.description}</p>
+        </div>
+        <div className="requirements-sheet">
+          <strong>Vorgaben</strong>
+          <ul>
+            {definition.requirements.map((requirement) => (
+              <li key={requirement}>{requirement}</li>
+            ))}
+          </ul>
+          <p>{definition.purpose}</p>
+        </div>
+      </section>
+      <section className="native-form">
+        <p className="native-section-label">DEINE DEFINITION</p>
+        <TextField
+          label={definition.nameLabel}
+          placeholder={definition.namePlaceholder}
+          value={focus.name}
+          onChange={(value) => updateFocus("name", value)}
+          maxLength={42}
+        />
+        <TextArea
+          label={definition.startLabel}
+          placeholder={definition.startPlaceholder}
+          value={focus.startPoint}
+          onChange={(value) => updateFocus("startPoint", value)}
+        />
+        <TextArea
+          label={definition.goalLabel}
+          placeholder={definition.goalPlaceholder}
+          value={focus.goal}
+          onChange={(value) => updateFocus("goal", value)}
+        />
+        <TextArea
+          label={definition.criterionLabel}
+          placeholder={definition.criterionPlaceholder}
+          value={focus.dailyCriterion}
+          onChange={(value) => updateFocus("dailyCriterion", value)}
+        />
+      </section>
+    </TutorialShell>
+  );
+}
+
+function TutorialFocusHub({ focuses }: { focuses: Focus[] }) {
+  return (
+    <div className="tutorial-focus-list">
+      {focuses.map((focus, index) => {
+        const definition = FOCUS_DEFINITIONS[focus.kind];
+        const complete = Boolean(focus.name.trim());
+        return (
+          <article className={complete ? "complete" : ""} key={focus.id}>
+            <div className={`focus-orb ${focus.kind}`}>0{index + 1}</div>
+            <div>
+              <span>{definition.title}</span>
+              <strong>{complete ? focus.name : definition.role}</strong>
+            </div>
+            <i>{complete ? "✓" : "›"}</i>
+          </article>
+        );
+      })}
+    </div>
+  );
+}
+
+function OnboardingV2({
+  state,
+  update,
+  onStart,
+}: {
+  state: AppState;
+  update: (recipe: (current: AppState) => AppState) => void;
+  onStart: () => void;
+}) {
+  const step = state.onboardingStep;
+  const [tutorialAnswers, setTutorialAnswers] = useState<boolean[]>([]);
+  const setStep = (next: number) =>
+    update((current) => ({ ...current, onboardingStep: next }));
+  const updateFocus = (index: number, field: keyof Focus, value: string) =>
+    update((current) => ({
+      ...current,
+      draft: {
+        ...current.draft,
+        focuses: current.draft.focuses.map((focus, focusIndex) =>
+          focusIndex === index ? { ...focus, [field]: value } : focus,
+        ),
+      },
+    }));
+
+  if (step === 0) {
+    return (
+      <main className="native-welcome">
+        <header>
+          <span className="native-mark large">A</span>
+          <span>ASAS</span>
+        </header>
+        <section>
+          <div className="welcome-cycle" aria-hidden="true">
+            <i />
+            <strong>30</strong>
+            <span>TAGE</span>
+          </div>
+          <p>DEIN ERSTER ZYKLUS</p>
+          <h1>Wir richten ASAS jetzt gemeinsam ein.</h1>
+          <span className="welcome-copy">
+            Du lernst jede Funktion dort kennen, wo du sie später benutzt.
+          </span>
+        </section>
+        <button className="native-primary" onClick={() => setStep(1)}>
+          App kennenlernen
+        </button>
+      </main>
+    );
+  }
+
+  if (step === 1) {
+    return (
+      <TutorialShell title="Heute" step={1} activeTab="today" onBack={() => setStep(0)}>
+        <section className="native-today-preview">
+          <div className="native-day-ring">
+            <strong>01</strong>
+            <span>VON 30</span>
+          </div>
+          <div>
+            <span>DEIN ZYKLUS</span>
+            <h1>Noch nicht gestartet</h1>
+            <p>Nach der Einrichtung zeigt dir dieser Screen jeden Tag, was zählt.</p>
+          </div>
+        </section>
+        <section className="native-group muted-preview">
+          <article><span>Rahmenimpuls</span><strong>Wird im Zyklus festgelegt</strong></article>
+          <article><span>Daily Check</span><strong>Öffnet zu deiner Check-Zeit</strong></article>
+        </section>
+        <CoachCard
+          label="1 · HEUTE"
+          title="Das ist dein Tagesbild."
+          copy="Hier siehst du deine drei Regeln, deinen Streak und am Abend den Daily Check."
+          action="Zum Zyklus"
+          onAction={() => setStep(2)}
+        />
+      </TutorialShell>
+    );
+  }
+
+  if (step === 2 || step === 4 || step === 8) {
+    const frameDone = step > 2;
+    const action = step === 2 ? () => setStep(3) : step === 4 ? () => setStep(5) : () => setStep(9);
+    return (
+      <TutorialShell title="Zyklus" step={step} activeTab="cycle" onBack={() => setStep(step - 1)}>
+        <section className="cycle-native-header">
+          <span>DEIN 30-TAGE-RAHMEN</span>
+          <h1>{step === 8 ? "Dein Zyklus steht." : "Eine Richtung. Drei Aufgaben."}</h1>
+        </section>
+        <button className={frameDone ? "frame-row complete" : "frame-row highlighted"} onClick={() => setStep(3)}>
+          <div className="frame-symbol">◇</div>
+          <div>
+            <span>RAHMENIMPULS</span>
+            <strong>{FRAME_IMPULSE.title}</strong>
+            <small>{FRAME_IMPULSE.summary}</small>
+          </div>
+          <i>{frameDone ? "✓" : "›"}</i>
+        </button>
+        <p className="native-section-label">DEINE DREI FOKUSSE</p>
+        <TutorialFocusHub focuses={state.draft.focuses} />
+        <CoachCard
+          label={step === 2 ? "2 · RAHMEN" : step === 4 ? "4 · FOKUSSE" : "8 · FERTIG"}
+          title={
+            step === 2
+              ? "Jeder Zyklus beginnt mit seinem Rahmen."
+              : step === 4
+                ? "Jeder Fokus hat eine andere Aufgabe."
+                : "Deine drei Linien sind definiert."
+          }
+          copy={
+            step === 2
+              ? "Der Rahmenimpuls bestimmt, wie du die nächsten 30 Tage angehst. Öffne ihn jetzt."
+              : step === 4
+                ? "Hauptfokus verändert. Stabilität trägt. Disziplin kontrolliert."
+                : "Jetzt siehst du, wie diese Regeln jeden Abend ausgewertet werden."
+          }
+          action={step === 2 ? "Rahmenimpuls öffnen" : step === 4 ? "Hauptfokus festlegen" : "Daily Check testen"}
+          onAction={action}
+        />
+      </TutorialShell>
+    );
+  }
+
+  if (step === 3) {
+    return (
+      <TutorialShell
+        title="Rahmenimpuls"
+        step={3}
+        onBack={() => setStep(2)}
+        footer={<button className="native-primary" onClick={() => setStep(4)}>Verstanden und übernommen</button>}
+      >
+        <section className="frame-detail">
+          <div className="frame-detail-mark">◇</div>
+          <span>RAHMENIMPULS · ZYKLUS 01</span>
+          <h1>{FRAME_IMPULSE.title}</h1>
+          {FRAME_IMPULSE.lines.map((line, index) => (
+            <p className={index === 0 || index === 3 ? "emphasis" : ""} key={line}>
+              {line}
+            </p>
+          ))}
+        </section>
+        <p className="frame-anchor">
+          Dieser Impuls bleibt während des gesamten Zyklus in deiner Zyklusansicht sichtbar.
+        </p>
+      </TutorialShell>
+    );
+  }
+
+  if (step >= 5 && step <= 7) {
+    const index = step - 5;
+    return (
+      <FocusSetupScreen
+        focus={state.draft.focuses[index]}
+        index={index}
+        updateFocus={(field, value) => updateFocus(index, field, value)}
+        onBack={() => setStep(step === 5 ? 4 : step - 1)}
+        onSave={() => setStep(step + 1)}
+      />
+    );
+  }
+
+  if (step === 9) {
+    const answerIndex = tutorialAnswers.length;
+    const complete = answerIndex === 3;
+    const completed = tutorialAnswers.filter(Boolean).length;
+    const score = scoreForCompleted(completed);
+    return (
+      <TutorialShell
+        title="Daily Check"
+        step={9}
+        onBack={() => {
+          if (tutorialAnswers.length) setTutorialAnswers((answers) => answers.slice(0, -1));
+          else setStep(8);
+        }}
+      >
+        {!complete ? (
+          <section className="tutorial-check">
+            <span>FOKUS {answerIndex + 1} VON 3</span>
+            <div className={`focus-orb ${state.draft.focuses[answerIndex].kind}`}>
+              0{answerIndex + 1}
+            </div>
+            <h1>Heute umgesetzt?</h1>
+            <strong>{state.draft.focuses[answerIndex].name}</strong>
+            <p>{state.draft.focuses[answerIndex].dailyCriterion}</p>
+            <div className="tutorial-answer-row">
+              <button onClick={() => setTutorialAnswers((answers) => [...answers, false])}>Nein</button>
+              <button className="yes" onClick={() => setTutorialAnswers((answers) => [...answers, true])}>Ja</button>
+            </div>
+          </section>
+        ) : (
+          <section className="tutorial-result">
+            <span>DEIN TESTERGEBNIS</span>
+            <div className="result-orbit">
+              <strong>{completed}/3</strong>
+              <small>{score} PUNKTE</small>
+            </div>
+            <h1>{resultForScore(score)}</h1>
+            <p>So entsteht jeden Abend ein ehrlicher, vergleichbarer Datenpunkt.</p>
+            <div className="score-scale">
+              {[0, 35, 75, 100].map((value) => <i className={score === value ? "active" : ""} key={value}>{value}</i>)}
+            </div>
+            <button className="native-primary" onClick={() => setStep(10)}>Fortschritt ansehen</button>
+          </section>
+        )}
+      </TutorialShell>
+    );
+  }
+
+  if (step === 10) {
+    return (
+      <TutorialShell title="Fortschritt" step={10} activeTab="progress" onBack={() => setStep(9)}>
+        <section className="progress-native-header">
+          <div><span>CHECK-STREAK</span><strong>7</strong><small>TAGE</small></div>
+          <div><span>UMSETZUNG</span><strong>75</strong><small>%</small></div>
+        </section>
+        <section className="native-raster">
+          <header><strong>30 Tage</strong><span>Zyklus 01</span></header>
+          <div>{Array.from({ length: 30 }, (_, index) => <i className={index < 7 ? `done d${index}` : ""} key={index}>{index + 1}</i>)}</div>
+        </section>
+        <section className="native-group progress-functions">
+          <article><span>Mirror</span><strong>Öffnet nach Tag 30</strong><i>›</i></article>
+          <article><span>Rang</span><strong>Noch ohne Einstufung</strong><i>—</i></article>
+        </section>
+        <CoachCard
+          label="10 · FORTSCHRITT"
+          title="Hier wird deine Strecke sichtbar."
+          copy="Streaks zeigen Kontinuität. Der Mirror wertet den ganzen Zyklus aus. Der Rang baut später auf abgeschlossenen Zyklen auf."
+          action="Check-Zeit festlegen"
+          onAction={() => setStep(11)}
+        />
+      </TutorialShell>
+    );
+  }
+
+  if (step === 11) {
+    const requestNotifications = async () => {
+      if (!("Notification" in window)) {
+        update((current) => ({
+          ...current,
+          draft: { ...current.draft, notificationPermission: "unsupported" },
+        }));
+        return;
+      }
+      const permission = await Notification.requestPermission();
+      update((current) => ({
+        ...current,
+        draft: { ...current.draft, notificationPermission: permission },
+      }));
+    };
+    return (
+      <TutorialShell title="Profil" step={11} activeTab="profile" onBack={() => setStep(10)}>
+        <section className="settings-native-header">
+          <span>DEIN RHYTHMUS</span>
+          <h1>Wann endet dein Tag?</h1>
+          <p>Der Check öffnet zu deiner Zeit und schließt immer um 00:00 Uhr.</p>
+        </section>
+        <section className="native-group settings-native-list">
+          <label>
+            <div><span>Daily Check</span><small>20:00 bis 23:00 Uhr</small></div>
+            <input
+              type="time"
+              min="20:00"
+              max="23:00"
+              step="900"
+              value={state.draft.checkTime}
+              onChange={(event) => {
+                const value = event.target.value;
+                if (value >= "20:00" && value <= "23:00") {
+                  update((current) => ({ ...current, draft: { ...current.draft, checkTime: value } }));
+                }
+              }}
+            />
+          </label>
+          <button onClick={requestNotifications}>
+            <div><span>Erinnerung</span><small>Nur bei geöffneter App im Prototyp</small></div>
+            <strong>{state.draft.notificationPermission === "granted" ? "Aktiv" : "Einrichten"}</strong>
+          </button>
+          <article><div><span>Abgabefrist</span><small>Unveränderlich</small></div><strong>00:00</strong></article>
+        </section>
+        <CoachCard
+          label="11 · PROFIL"
+          title="ASAS folgt deinem Tagesrhythmus."
+          copy="Die Check-Zeit bleibt für den laufenden Zyklus fest und kann im nächsten Zyklus neu gewählt werden."
+          action="Zyklus abschließen"
+          onAction={() => setStep(12)}
+        />
+      </TutorialShell>
+    );
+  }
+
+  const now = new Date();
+  const today = dateKeyLocal(now);
+  const checkMinutes = Number(state.draft.checkTime.slice(0, 2)) * 60 + Number(state.draft.checkTime.slice(3));
+  const checkAlreadyPassed = currentMinutes(now) >= checkMinutes;
+  const effectiveStartChoice = checkAlreadyPassed ? "tomorrow" : state.draft.startChoice;
+  const startDay = effectiveStartChoice === "today" ? today : addDays(today, 1);
+  return (
+    <TutorialShell
+      title="Zyklus starten"
+      step={12}
+      onBack={() => setStep(11)}
+      footer={<button className="native-primary" onClick={onStart}>Zyklus verbindlich starten</button>}
+    >
+      <section className="lock-sheet">
+        <div className="lock-symbol">⌁</div>
+        <span>LETZTE PRÜFUNG</span>
+        <h1>Ab Start bleibt dein Fokus unverändert.</h1>
+        <p>Neue Definitionen sind erst mit Beginn des nächsten Zyklus möglich.</p>
+        <strong>ASAS greift nicht ein. Der Mirror reicht aus.</strong>
+      </section>
+      <section className="native-group start-choice-native">
+        <button
+          className={effectiveStartChoice === "today" ? "selected" : ""}
+          disabled={checkAlreadyPassed}
+          onClick={() => update((current) => ({ ...current, draft: { ...current.draft, startChoice: "today" } }))}
+        >
+          <span>Heute</span><strong>{formatDay(today)}</strong>
+        </button>
+        <button
+          className={effectiveStartChoice === "tomorrow" ? "selected" : ""}
+          onClick={() => update((current) => ({ ...current, draft: { ...current.draft, startChoice: "tomorrow" } }))}
+        >
+          <span>Morgen</span><strong>{formatDay(addDays(today, 1))}</strong>
+        </button>
+      </section>
+      {checkAlreadyPassed && <p className="native-warning">Deine Check-Zeit ist heute bereits vorbei. Der Zyklus beginnt morgen.</p>}
+      <section className="cycle-period-native">
+        <span>ZYKLUS 01</span>
+        <strong>{formatDay(startDay)} — {formatDay(addDays(startDay, 29))}</strong>
+        <small>Rahmenimpuls: {FRAME_IMPULSE.title}</small>
+      </section>
+    </TutorialShell>
+  );
+}
+
 function TextField({
   label,
   placeholder,
@@ -536,7 +1170,11 @@ function DailyCheckFlow({
           <button onClick={step > 0 ? () => setStep(step - 1) : onClose} aria-label="Zurück">
             ←
           </button>
-          <span>{isSummary ? "PRÜFUNG" : `FOKUS ${step + 1} / 3`}</span>
+          <span>
+            {isSummary
+              ? "PRÜFUNG"
+              : `${FOCUS_DEFINITIONS[focuses[step].kind].title.toUpperCase()} · ${step + 1}/3`}
+          </span>
           <button onClick={onClose} aria-label="Schließen">
             ×
           </button>
@@ -862,9 +1500,9 @@ function TodayView({
           <p>HEUTE ENTSCHEIDEND</p>
           <span>3 Fokusse</span>
         </div>
-        {cycle.focuses.map((focus, index) => (
+        {cycle.focuses.map((focus) => (
           <article className="today-focus" key={focus.id}>
-            <span>0{index + 1}</span>
+            <span>{FOCUS_DEFINITIONS[focus.kind].shortTitle}</span>
             <div>
               <h2>{focus.name}</h2>
               <p>{focus.dailyCriterion}</p>
@@ -902,10 +1540,18 @@ function CycleView({ cycle }: { cycle: Cycle }) {
           {formatDay(cycle.startDay)} — {formatDay(cycle.endDay)}
         </p>
       </section>
-      {cycle.focuses.map((focus, index) => (
+      <section className="active-frame-card">
+        <div className="frame-symbol">◇</div>
+        <div>
+          <span>RAHMENIMPULS</span>
+          <h2>{cycle.frameImpulse.title}</h2>
+          <p>{cycle.frameImpulse.summary}</p>
+        </div>
+      </section>
+      {cycle.focuses.map((focus) => (
         <article className="cycle-focus-card" key={focus.id}>
           <header>
-            <span>FOKUS 0{index + 1}</span>
+            <span>{FOCUS_DEFINITIONS[focus.kind].title.toUpperCase()}</span>
             <i>GESPERRT</i>
           </header>
           <h2>{focus.name}</h2>
@@ -975,6 +1621,14 @@ function ProgressView({ state, now }: { state: AppState; now: Date }) {
             );
           })}
         </div>
+      </section>
+      <section className="rank-preview-card">
+        <div>
+          <span>RANG</span>
+          <strong>Noch ohne Einstufung</strong>
+        </div>
+        <i>—</i>
+        <p>Die Ranglogik wird erst aktiviert, wenn ihre Regeln festgelegt sind.</p>
       </section>
       {mirrorUnlocked ? (
         <section className="mirror-report">
@@ -1146,7 +1800,7 @@ export default function AsasApp() {
   useEffect(() => {
     loadState<AppState>()
       .then((saved) => {
-        if (saved?.version === 1) setState(saved);
+        if (saved?.version === 2) setState(saved);
       })
       .finally(() => setHydrated(true));
 
@@ -1232,6 +1886,7 @@ export default function AsasApp() {
       endDay: addDays(startDay, CYCLE_LENGTH - 1),
       timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "Europe/Berlin",
       checkTime: state.draft.checkTime,
+      frameImpulse: { ...FRAME_IMPULSE, lines: [...FRAME_IMPULSE.lines] },
       focuses: state.draft.focuses.map((focus) => ({ ...focus })),
     };
     setState((current) => ({
@@ -1281,7 +1936,7 @@ export default function AsasApp() {
   }
 
   if (state.status === "onboarding" || !state.cycle) {
-    return <Onboarding state={state} update={update} onStart={startCycle} />;
+    return <OnboardingV2 state={state} update={update} onStart={startCycle} />;
   }
 
   const today = dateKeyLocal(now);
@@ -1298,7 +1953,7 @@ export default function AsasApp() {
     <main className="app-shell">
       <header className="app-header">
         <span className="wordmark">ASAS</span>
-        <span className="demo-badge">APP LAB</span>
+        <span className="demo-badge">RANG —</span>
       </header>
       <section className="app-content">
         {tab === "today" && (
