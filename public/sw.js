@@ -1,5 +1,5 @@
 const CACHE_NAME = "asas-app-lab-v2";
-const CORE = ["/", "/manifest.webmanifest", "/asas-icon.svg"];
+const CORE = ["/", "/manifest.webmanifest", "/asas-icon.svg", "/asas-wordmark-white.png"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(CORE)));

@@ -14,6 +14,7 @@ import {
   scoreForCompleted,
 } from "./lib/asas-logic.mjs";
 import { clearState, loadState, saveState } from "./lib/storage";
+import { StoryStudio } from "./story-studio";
 
 type FocusKind = "main" | "stability" | "discipline";
 
@@ -1309,6 +1310,8 @@ function DailyCheckFlow({
   );
 }
 
+// Kept temporarily so stored V6 prototype sessions remain source-compatible.
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
 function ShareCard({
   check,
   cycleDay,
@@ -2700,9 +2703,11 @@ export default function AsasApp() {
         />
       )}
       {shareOpen && latestCheck && (
-        <ShareCard
+        <StoryStudio
           check={latestCheck}
+          checks={visibleChecks}
           cycleDay={cycleDay}
+          cycleStartDay={state.cycle.startDay}
           streak={streaks.checkIn.current}
           username={state.profile?.username}
           onClose={() => setShareOpen(false)}

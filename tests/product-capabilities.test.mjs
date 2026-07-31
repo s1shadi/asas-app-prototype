@@ -17,10 +17,15 @@ test("reserves profiles in shared storage with a unique username index", async (
 
 test("keeps Story Studio discoverable and accepts images and videos", async () => {
   const source = await readFile(new URL("../app/asas-app.tsx", import.meta.url), "utf8");
+  const studio = await readFile(new URL("../app/story-studio.tsx", import.meta.url), "utf8");
 
   assert.match(source, /data-tour="story-studio"/);
-  assert.match(source, /accept="image\/\*,video\/\*"/);
-  assert.match(source, /Story-Video erstellen/);
+  assert.match(studio, /accept="image\/\*,video\/\*"/);
+  assert.match(studio, /Story-Video erstellen/);
+  assert.match(studio, /story-overlay-editor/);
+  assert.match(studio, /trajectory/);
+  assert.match(studio, /rhythm/);
+  assert.match(studio, /\/asas-wordmark-white\.png/);
   assert.match(source, /APP_TOUR_STEPS/);
 });
 
