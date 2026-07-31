@@ -1,0 +1,19 @@
+{
+  "name": "ASAS App Lab",
+  "short_name": "ASAS",
+  "description": "30 Tage. Drei Fokusse. Jeden Abend ehrliche Auswertung.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#080a0d",
+  "theme_color": "#080a0d",
+  "icons": [
+    {
+      "src": "/asas-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
