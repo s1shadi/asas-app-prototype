@@ -6859,3 +6859,65 @@ body {
   .today-performance { right:5px;width:55%; }
   .today-chart-meta { right:8px;width:51%; }
 }
+
+/* V12 — composed Today surface */
+.wordmark-button { height:auto;margin-left:0;width:72px; }
+.header-wordmark {
+  background:none;
+  display:block;
+  height:auto;
+  margin:0;
+  object-fit:contain;
+  object-position:left center;
+  width:68px;
+}
+.app-header { padding-left:14px; }
+
+.today-hero { min-height:382px;padding:19px 20px 14px; }
+.today-core {
+  align-items:start;
+  display:grid;
+  gap:18px;
+  grid-template-columns:104px 1fr;
+  min-height:142px;
+  padding-top:20px;
+}
+.today-message { align-self:center;bottom:auto;left:auto;position:relative;padding-top:8px; }
+.today-message h1 { font-size:28px;line-height:1.02;margin:6px 0; }
+
+.cycle-counter-clean { display:none; }
+.cycle-day-display { align-self:start;animation:focus-rise .55s cubic-bezier(.16,1,.3,1) both;display:grid;gap:8px;width:104px; }
+.cycle-day-number { align-items:baseline;display:flex;gap:7px; }
+.cycle-day-number span { color:#6f82a8;font-size:8px;font-weight:780;letter-spacing:.16em;transform:rotate(-90deg); }
+.cycle-day-number strong { font-size:52px;font-weight:620;letter-spacing:-.095em;line-height:.9; }
+.cycle-day-track { background:rgba(128,154,207,.12);border-radius:99px;height:3px;overflow:hidden;width:100%; }
+.cycle-day-track i { background:linear-gradient(90deg,#4f80ef,#9ab8ff);border-radius:inherit;box-shadow:0 0 10px rgba(80,130,246,.5);display:block;height:100%;width:var(--cycle-progress); }
+.cycle-day-caption { align-items:center;display:flex;justify-content:space-between; }
+.cycle-day-caption span,.cycle-day-caption strong { color:#687a9e;font-size:7px;font-weight:720;letter-spacing:.1em; }
+.cycle-day-caption strong { color:#94a7ce; }
+
+.today-performance {
+  bottom:53px;
+  height:145px;
+  left:-16px;
+  right:-16px;
+  top:auto;
+  width:auto;
+  -webkit-mask-image:linear-gradient(90deg,transparent 0,#000 12%,#000 88%,transparent 100%);
+  mask-image:linear-gradient(90deg,transparent 0,#000 12%,#000 88%,transparent 100%);
+}
+.today-chart-meta { bottom:174px;left:20px;right:20px;top:auto;width:auto; }
+.today-chart-meta strong { background:transparent;padding:0; }
+.streak-row { bottom:0;margin-top:153px;position:relative; }
+
+.streak-label i { height:21px;width:15px; }
+.streak-label i::after { height:8px;right:3px;top:8px;width:6px; }
+.streak-label { gap:10px; }
+
+@media (max-width:360px) {
+  .today-core { gap:12px;grid-template-columns:96px 1fr; }
+  .cycle-day-display { width:96px; }
+  .today-message h1 { font-size:25px; }
+  .today-performance { left:-14px;right:-14px;width:auto; }
+  .today-chart-meta { left:18px;right:18px;width:auto; }
+}

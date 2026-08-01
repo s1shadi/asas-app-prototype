@@ -1894,27 +1894,11 @@ function AppTour({
 }
 
 function CycleCounter({ day, progress }: { day: number; progress: number }) {
-  const ticks = Array.from({ length: CYCLE_LENGTH }, (_, index) => {
-    const angle = (index / CYCLE_LENGTH) * Math.PI * 2 - Math.PI / 2;
-    const inner = index % 5 === 0 ? 42 : 45;
-    const outer = 50;
-    return {
-      active: index < day,
-      x1: 54 + Math.cos(angle) * inner,
-      y1: 54 + Math.sin(angle) * inner,
-      x2: 54 + Math.cos(angle) * outer,
-      y2: 54 + Math.sin(angle) * outer,
-    };
-  });
   return (
-    <div className="cycle-counter-clean" style={{ "--cycle-progress": `${progress}%` } as React.CSSProperties}>
-      <svg viewBox="0 0 108 108" aria-hidden="true">
-        <circle className="counter-halo" cx="54" cy="54" r="37" />
-        {ticks.map((tick, index) => (
-          <line className={tick.active ? "active" : ""} x1={tick.x1} y1={tick.y1} x2={tick.x2} y2={tick.y2} key={index} />
-        ))}
-      </svg>
-      <div><strong>{String(day).padStart(2, "0")}</strong><span>TAG / 30</span></div>
+    <div className="cycle-day-display" style={{ "--cycle-progress": `${progress}%` } as React.CSSProperties}>
+      <div className="cycle-day-number"><span>TAG</span><strong>{String(day).padStart(2, "0")}</strong></div>
+      <div className="cycle-day-track" aria-label={`${day} von 30 Tagen`}><i /></div>
+      <div className="cycle-day-caption"><span>ZYKLUS 01</span><strong>{day} / 30</strong></div>
     </div>
   );
 }
@@ -2751,7 +2735,9 @@ export default function AsasApp() {
     <main className="app-shell">
       <header className="app-header">
         <button className="wordmark-button" onClick={() => setTab("today")}>
-          <span className="header-wordmark" aria-label="ASAS" />
+          {/* Static brand asset; intrinsic size is handled by the app header. */}
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img className="header-wordmark" src="/asas-wordmark-white.png" alt="ASAS" />
         </button>
         <div className="app-header-actions">
           <span className="rank-chip">Rang —</span>
