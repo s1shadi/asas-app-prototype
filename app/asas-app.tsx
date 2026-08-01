@@ -1676,6 +1676,14 @@ function TrajectoryChart({
     .join(" ");
   const area = `${line} L${points.at(-1)!.x},${height - inset} L${points[0].x},${height - inset} Z`;
   const latest = values.at(-1) ?? 0;
+  const movingAverage = plotValues.map((_, index) => {
+    const sample = plotValues.slice(Math.max(0, index - 2), index + 1);
+    return sample.reduce((sum, value) => sum + value, 0) / sample.length;
+  });
+  const averagePoints = movingAverage.map(pointFor);
+  const averageLine = averagePoints
+    .map((point, index) => `${index === 0 ? "M" : "L"}${point.x},${point.y}`)
+    .join(" ");
 
   return (
     <section className="trajectory-card" aria-label="Umsetzungsverlauf der letzten sieben Checks">
@@ -1686,7 +1694,7 @@ function TrajectoryChart({
         </div>
         <b>{latest}%</b>
       </header>
-      <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`Letzter Wert ${latest} Prozent`}>
+      <svg className="trading-chart" viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`Letzter Wert ${latest} Prozent`}>
         <defs>
           <linearGradient id="trajectory-area" x1="0" x2="0" y1="0" y2="1">
             <stop offset="0" stopColor="currentColor" stopOpacity=".34" />
@@ -1697,8 +1705,22 @@ function TrajectoryChart({
           const y = height - inset - (value / 100) * (height - inset * 2);
           return <line className="trajectory-gridline" x1={inset} x2={width - inset} y1={y} y2={y} key={value} />;
         })}
+        {points.map((point, index) => {
+          const previous = points[Math.max(0, index - 1)];
+          const top = Math.min(previous.y, point.y);
+          const bodyHeight = Math.max(4, Math.abs(previous.y - point.y));
+          const rising = plotValues[index] >= (plotValues[index - 1] ?? plotValues[index]);
+          return (
+            <g className={rising ? "market-candle rising" : "market-candle falling"} key={`candle-${index}`}>
+              <line x1={point.x} x2={point.x} y1={Math.max(inset, top - 6)} y2={Math.min(height - inset, top + bodyHeight + 7)} />
+              <rect x={point.x - 3.4} y={top} width="6.8" height={bodyHeight} rx="1.5" />
+              <rect className="volume" x={point.x - 4} y={height - 8 - (plotValues[index] / 100) * 14} width="8" height={(plotValues[index] / 100) * 14 + 2} rx="1" />
+            </g>
+          );
+        })}
         {values.length > 0 && <path className="trajectory-area" d={area} />}
         {values.length > 0 && <path className="trajectory-line" d={line} />}
+        {values.length > 1 && <path className="trajectory-average" d={averageLine} />}
         {values.length > 0 && points.map((point, index) => (
           <circle className={index === points.length - 1 ? "latest" : ""} cx={point.x} cy={point.y} r={index === points.length - 1 ? 4.5 : 2.5} key={`${point.x}-${point.y}`} />
         ))}
@@ -1709,6 +1731,36 @@ function TrajectoryChart({
         <span>HEUTE</span>
       </footer>
     </section>
+  );
+}
+
+function CyclePerformanceBackdrop({ checks }: { checks: DailyCheck[] }) {
+  const values = checks
+    .filter((check) => check.status === "submitted")
+    .slice(-14)
+    .map((check) => check.score);
+  const display = values.length ? values : [35, 75, 35, 75, 100, 75, 100];
+  const width = 380;
+  const height = 170;
+  const points = display.map((value, index) => ({
+    x: (index / Math.max(1, display.length - 1)) * width,
+    y: height - 18 - (value / 100) * 122,
+  }));
+  const line = points.map((point, index) => `${index ? "L" : "M"}${point.x},${point.y}`).join(" ");
+  const area = `${line} L${width},${height} L0,${height} Z`;
+  return (
+    <svg className="today-performance" viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" aria-hidden="true">
+      <defs>
+        <linearGradient id="today-chart-fill" x1="0" x2="0" y1="0" y2="1">
+          <stop offset="0" stopColor="#4d83ff" stopOpacity=".32" />
+          <stop offset="1" stopColor="#4d83ff" stopOpacity="0" />
+        </linearGradient>
+      </defs>
+      {[42, 82, 122].map((y) => <line className="today-chart-grid" x1="0" x2={width} y1={y} y2={y} key={y} />)}
+      <path className="today-chart-area" d={area} />
+      <path className="today-chart-line" d={line} />
+      {points.map((point, index) => <circle cx={point.x} cy={point.y} r={index === points.length - 1 ? 4 : 2} key={index} />)}
+    </svg>
   );
 }
 
@@ -1893,18 +1945,16 @@ function TodayView({
   return (
     <div className="view-stack">
       <section className="today-hero" data-tour="today-hero">
+        <CyclePerformanceBackdrop checks={state.checks} />
         <header className="today-hero-header">
           <span>ASAS / TODAY</span>
           <time>{formatDay(today)}</time>
         </header>
         <div className="today-core">
-          <div
-            className="today-day-orbit"
-            style={{ background: `conic-gradient(var(--blue-bright) ${progress}%, rgba(255,255,255,.12) 0)` }}
-          >
+          <div className="today-day-orbit cycle-counter" style={{ "--cycle-progress": `${progress}%` } as React.CSSProperties}>
             <div>
               <strong>{String(day).padStart(2, "0")}</strong>
-              <span>VON {CYCLE_LENGTH}</span>
+              <span>/ {CYCLE_LENGTH}</span>
             </div>
           </div>
           <div className="today-message">
@@ -1925,16 +1975,24 @@ function TodayView({
         </div>
       </section>
 
-      <section className="today-focus-primary" data-tour="focus-deck">
-        <header>
-          <span>HEUTIGER FOKUS</span>
-          <i>01</i>
+      <section className="today-focus-system" data-tour="focus-deck">
+        <header className="section-heading">
+          <p>DEINE DREI LINIEN</p>
+          <span>Heute</span>
         </header>
-        <h2>{cycle.focuses[0]?.name}</h2>
-        <p>{cycle.focuses[0]?.dailyCriterion}</p>
-        <button onClick={() => document.querySelector<HTMLElement>(".focus-section details")?.click()}>
-          Details <span>↗</span>
-        </button>
+        <div className="focus-system-list">
+          {cycle.focuses.map((focus, index) => (
+            <article className={`focus-system-row ${focus.kind}`} key={focus.id}>
+              <div className="focus-system-index">0{index + 1}</div>
+              <div>
+                <span>{FOCUS_DEFINITIONS[focus.kind].shortTitle}</span>
+                <h2>{focus.name}</h2>
+                <p>{focus.dailyCriterion}</p>
+              </div>
+              <i aria-hidden="true" />
+            </article>
+          ))}
+        </div>
       </section>
 
       <section className="status-rail" aria-label="Mirror und Rang">
@@ -1985,23 +2043,6 @@ function TodayView({
         </section>
       )}
 
-      <section className="focus-section focus-secondary">
-        <div className="section-heading">
-          <p>WEITERE LINIEN</p>
-          <span>Tippen für Details</span>
-        </div>
-        {cycle.focuses.slice(1).map((focus, index) => (
-          <details className={`focus-ghost ${focus.kind}`} key={focus.id}>
-            <summary>
-              <span>0{index + 2}</span>
-              <strong>{focus.name}</strong>
-              <i>{FOCUS_DEFINITIONS[focus.kind].shortTitle} · ›</i>
-            </summary>
-            <p>{focus.dailyCriterion}</p>
-          </details>
-        ))}
-      </section>
-
       <section className="check-action-card" data-tour="daily-check">
         <div>
           <p>DAILY CHECK</p>
@@ -2023,15 +2064,15 @@ function TodayView({
 
 function CycleView({ cycle }: { cycle: Cycle }) {
   return (
-    <div className="view-stack">
-      <section className="page-intro">
+    <div className="view-stack cycle-view-v2">
+      <section className="page-intro cycle-title-block">
         <p className="eyebrow">DEIN 30-TAGE-ZYKLUS</p>
-        <h1>Deine drei Linien.</h1>
+        <h1>Ein System.<br />Drei Kräfte.</h1>
         <p>
           {formatDay(cycle.startDay)} — {formatDay(cycle.endDay)}
         </p>
       </section>
-      <section className="active-frame-card">
+      <section className="active-frame-card cycle-manifesto">
         <div className="frame-symbol">◇</div>
         <div>
           <span>RAHMENIMPULS</span>
@@ -2039,32 +2080,26 @@ function CycleView({ cycle }: { cycle: Cycle }) {
           <p>{cycle.frameImpulse.summary}</p>
         </div>
       </section>
-      {cycle.focuses.map((focus, index) => (
-        <details className={`cycle-focus-card ${focus.kind}`} key={focus.id}>
-          <summary>
-            <span className="cycle-focus-index">0{index + 1}</span>
-            <div>
-              <small>{FOCUS_DEFINITIONS[focus.kind].title}</small>
-              <h2>{focus.name}</h2>
-            </div>
-            <i aria-hidden="true">⌄</i>
-          </summary>
-          <dl>
-            <div>
-              <dt>Start</dt>
-              <dd>{focus.startPoint}</dd>
-            </div>
-            <div>
-              <dt>Tag 30</dt>
-              <dd>{focus.goal}</dd>
-            </div>
-            <div>
-              <dt>Heute erfüllt, wenn …</dt>
-              <dd>{focus.dailyCriterion}</dd>
-            </div>
-          </dl>
-        </details>
-      ))}
+      <section className="cycle-map" aria-label="Drei Fokusse des Zyklus">
+        <div className="cycle-spine" aria-hidden="true"><i /><i /><i /></div>
+        {cycle.focuses.map((focus, index) => (
+          <details className={`cycle-lane ${focus.kind}`} key={focus.id}>
+            <summary>
+              <span className="cycle-focus-index">0{index + 1}</span>
+              <div>
+                <small>{FOCUS_DEFINITIONS[focus.kind].title}</small>
+                <h2>{focus.name}</h2>
+                <p>{focus.dailyCriterion}</p>
+              </div>
+              <i aria-hidden="true">＋</i>
+            </summary>
+            <dl>
+              <div><dt>Ausgangspunkt</dt><dd>{focus.startPoint}</dd></div>
+              <div><dt>Ziel · Tag 30</dt><dd>{focus.goal}</dd></div>
+            </dl>
+          </details>
+        ))}
+      </section>
     </div>
   );
 }
@@ -2642,7 +2677,7 @@ export default function AsasApp() {
     <main className="app-shell">
       <header className="app-header">
         <button className="wordmark-button" onClick={() => setTab("today")}>
-          ASAS
+          <span className="header-wordmark" aria-label="ASAS" />
         </button>
         <div className="app-header-actions">
           <span className="rank-chip">Rang —</span>
