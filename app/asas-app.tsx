@@ -226,6 +226,12 @@ const formatDay = (day: string) =>
 
 const formatDays = (value: number) => `${value} ${value === 1 ? "Tag" : "Tage"}`;
 
+const formatGermanList = (items: string[]) => {
+  if (!items.length) return "nichts";
+  if (items.length === 1) return items[0];
+  return `${items.slice(0, -1).join(", ")} und ${items.at(-1)}`;
+};
+
 const currentMinutes = (date: Date) => date.getHours() * 60 + date.getMinutes();
 
 const createLocalId = () => {
@@ -1887,6 +1893,32 @@ function AppTour({
   );
 }
 
+function CycleCounter({ day, progress }: { day: number; progress: number }) {
+  const ticks = Array.from({ length: CYCLE_LENGTH }, (_, index) => {
+    const angle = (index / CYCLE_LENGTH) * Math.PI * 2 - Math.PI / 2;
+    const inner = index % 5 === 0 ? 42 : 45;
+    const outer = 50;
+    return {
+      active: index < day,
+      x1: 54 + Math.cos(angle) * inner,
+      y1: 54 + Math.sin(angle) * inner,
+      x2: 54 + Math.cos(angle) * outer,
+      y2: 54 + Math.sin(angle) * outer,
+    };
+  });
+  return (
+    <div className="cycle-counter-clean" style={{ "--cycle-progress": `${progress}%` } as React.CSSProperties}>
+      <svg viewBox="0 0 108 108" aria-hidden="true">
+        <circle className="counter-halo" cx="54" cy="54" r="37" />
+        {ticks.map((tick, index) => (
+          <line className={tick.active ? "active" : ""} x1={tick.x1} y1={tick.y1} x2={tick.x2} y2={tick.y2} key={index} />
+        ))}
+      </svg>
+      <div><strong>{String(day).padStart(2, "0")}</strong><span>TAG / 30</span></div>
+    </div>
+  );
+}
+
 function TodayView({
   state,
   now,
@@ -1915,6 +1947,12 @@ function TodayView({
   });
   const streaks = calculateStreaks(state.checks);
   const progress = Math.max(0, Math.min(100, (day / CYCLE_LENGTH) * 100));
+  const submittedScores = state.checks
+    .filter((check) => check.status === "submitted")
+    .map((check) => check.score);
+  const cycleAverage = submittedScores.length
+    ? Math.round(submittedScores.reduce((sum, score) => sum + score, 0) / submittedScores.length)
+    : 0;
 
   let buttonLabel = "Daily Check starten";
   let buttonDisabled = false;
@@ -1948,12 +1986,7 @@ function TodayView({
           <time>{formatDay(today)}</time>
         </header>
         <div className="today-core">
-          <div className="today-day-orbit cycle-counter" style={{ "--cycle-progress": `${progress}%` } as React.CSSProperties}>
-            <div>
-              <strong>{String(day).padStart(2, "0")}</strong>
-              <span>/ {CYCLE_LENGTH}</span>
-            </div>
-          </div>
+          <CycleCounter day={day} progress={progress} />
           <div className="today-message">
             <span>TAGESSTATUS</span>
             <h1>{existing?.status === "submitted" ? resultForScore(existing.score) : "Linie halten."}</h1>
@@ -1966,12 +1999,12 @@ function TodayView({
         </div>
         <div className="streak-row">
           <div>
-            <span>CHECK</span>
+            <span className="streak-label"><i aria-hidden="true">♨</i> STREAK</span>
             <strong>{streaks.checkIn.current}<small> Tage</small></strong>
           </div>
           <div>
-            <span>UMSETZUNG</span>
-            <strong>{streaks.implementation.current}<small> Tage</small></strong>
+            <span>ZYKLUSQUOTE</span>
+            <strong>{cycleAverage}<small> %</small></strong>
           </div>
         </div>
       </section>
@@ -2169,15 +2202,24 @@ function ProgressView({ state, now }: { state: AppState; now: Date }) {
               <b>{selectedCheck ? `${selectedCheck.score}%` : "—"}</b>
             </header>
             {selectedCheck?.status === "submitted" ? (
-              <div className="day-summary-lines">
-                {cycle.focuses.map((focus, index) => (
-                  <div key={focus.id}>
-                    <i className={selectedCheck.answers[index] ? "done" : "open"} />
-                    <span>{focus.name}</span>
-                    <strong>{selectedCheck.answers[index] ? "Erfüllt" : "Offen"}</strong>
-                  </div>
-                ))}
-              </div>
+              <>
+                <p className="day-summary-narrative">
+                  {selectedCheck.completed === 3
+                    ? `Du hast ${formatGermanList(cycle.focuses.map((focus) => focus.name))} konsequent umgesetzt und keine Linie vernachlässigt.`
+                    : selectedCheck.completed === 0
+                      ? `Du hast an diesem Tag keine deiner drei Linien gehalten. ${formatGermanList(cycle.focuses.map((focus) => focus.name))} blieben offen.`
+                      : `Du hast ${formatGermanList(cycle.focuses.filter((_, index) => selectedCheck.answers[index]).map((focus) => focus.name))} umgesetzt, aber ${formatGermanList(cycle.focuses.filter((_, index) => !selectedCheck.answers[index]).map((focus) => focus.name))} vernachlässigt.`}
+                </p>
+                <div className="day-summary-lines">
+                  {cycle.focuses.map((focus, index) => (
+                    <div key={focus.id}>
+                      <i className={selectedCheck.answers[index] ? "done" : "open"} />
+                      <span>{focus.name}</span>
+                      <strong>{selectedCheck.answers[index] ? "Erfüllt" : "Vernachlässigt"}</strong>
+                    </div>
+                  ))}
+                </div>
+              </>
             ) : (
               <p>{selectedCheck?.status === "missed" ? "Kein Daily Check abgegeben." : "Für diesen Tag gibt es noch keine Auswertung."}</p>
             )}
