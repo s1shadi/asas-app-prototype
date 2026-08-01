@@ -1658,7 +1658,21 @@ function TrajectoryChart({
         .filter((check) => check.status === "submitted")
         .slice(-7)
         .map((check) => check.score);
-  const plotValues = values.length ? values : [0];
+  const sourceValues = values.length ? values : [0];
+  const plotValues = sourceValues.length < 2
+    ? sourceValues
+    : sourceValues.flatMap((value, index) => {
+        if (index === sourceValues.length - 1) return [value];
+        const next = sourceValues[index + 1];
+        const direction = index % 2 === 0 ? 1 : -1;
+        const clampPoint = (point: number) => Math.max(0, Math.min(100, point));
+        return [
+          value,
+          clampPoint(value + (next - value) * .24 + direction * 9),
+          clampPoint(value + (next - value) * .52 - direction * 7),
+          clampPoint(value + (next - value) * .78 + direction * 6),
+        ];
+      });
   const width = 320;
   const height = 118;
   const inset = 10;
@@ -1676,14 +1690,6 @@ function TrajectoryChart({
     .join(" ");
   const area = `${line} L${points.at(-1)!.x},${height - inset} L${points[0].x},${height - inset} Z`;
   const latest = values.at(-1) ?? 0;
-  const movingAverage = plotValues.map((_, index) => {
-    const sample = plotValues.slice(Math.max(0, index - 2), index + 1);
-    return sample.reduce((sum, value) => sum + value, 0) / sample.length;
-  });
-  const averagePoints = movingAverage.map(pointFor);
-  const averageLine = averagePoints
-    .map((point, index) => `${index === 0 ? "M" : "L"}${point.x},${point.y}`)
-    .join(" ");
 
   return (
     <section className="trajectory-card" aria-label="Umsetzungsverlauf der letzten sieben Checks">
@@ -1694,7 +1700,7 @@ function TrajectoryChart({
         </div>
         <b>{latest}%</b>
       </header>
-      <svg className="trading-chart" viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`Letzter Wert ${latest} Prozent`}>
+      <svg className="spike-chart" viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`Letzter Wert ${latest} Prozent`}>
         <defs>
           <linearGradient id="trajectory-area" x1="0" x2="0" y1="0" y2="1">
             <stop offset="0" stopColor="currentColor" stopOpacity=".34" />
@@ -1705,25 +1711,9 @@ function TrajectoryChart({
           const y = height - inset - (value / 100) * (height - inset * 2);
           return <line className="trajectory-gridline" x1={inset} x2={width - inset} y1={y} y2={y} key={value} />;
         })}
-        {points.map((point, index) => {
-          const previous = points[Math.max(0, index - 1)];
-          const top = Math.min(previous.y, point.y);
-          const bodyHeight = Math.max(4, Math.abs(previous.y - point.y));
-          const rising = plotValues[index] >= (plotValues[index - 1] ?? plotValues[index]);
-          return (
-            <g className={rising ? "market-candle rising" : "market-candle falling"} key={`candle-${index}`}>
-              <line x1={point.x} x2={point.x} y1={Math.max(inset, top - 6)} y2={Math.min(height - inset, top + bodyHeight + 7)} />
-              <rect x={point.x - 3.4} y={top} width="6.8" height={bodyHeight} rx="1.5" />
-              <rect className="volume" x={point.x - 4} y={height - 8 - (plotValues[index] / 100) * 14} width="8" height={(plotValues[index] / 100) * 14 + 2} rx="1" />
-            </g>
-          );
-        })}
         {values.length > 0 && <path className="trajectory-area" d={area} />}
-        {values.length > 0 && <path className="trajectory-line" d={line} />}
-        {values.length > 1 && <path className="trajectory-average" d={averageLine} />}
-        {values.length > 0 && points.map((point, index) => (
-          <circle className={index === points.length - 1 ? "latest" : ""} cx={point.x} cy={point.y} r={index === points.length - 1 ? 4.5 : 2.5} key={`${point.x}-${point.y}`} />
-        ))}
+        {values.length > 0 && <path className="trajectory-line spike-line" d={line} />}
+        {values.length > 0 && <circle className="latest" cx={points.at(-1)!.x} cy={points.at(-1)!.y} r="4.5" />}
         {!values.length && <path className="trajectory-empty" d={`M${inset},${height - inset} L${width - inset},${height - inset}`} />}
       </svg>
       <footer>
@@ -1746,8 +1736,14 @@ function CyclePerformanceBackdrop({ checks }: { checks: DailyCheck[] }) {
     x: (index / Math.max(1, display.length - 1)) * width,
     y: height - 18 - (value / 100) * 122,
   }));
-  const line = points.map((point, index) => `${index ? "L" : "M"}${point.x},${point.y}`).join(" ");
+  const line = points.reduce((path, point, index) => {
+    if (index === 0) return `M${point.x},${point.y}`;
+    const previous = points[index - 1];
+    const midpoint = (previous.x + point.x) / 2;
+    return `${path} C${midpoint},${previous.y} ${midpoint},${point.y} ${point.x},${point.y}`;
+  }, "");
   const area = `${line} L${width},${height} L0,${height} Z`;
+  const latest = points.at(-1)!;
   return (
     <svg className="today-performance" viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" aria-hidden="true">
       <defs>
@@ -1756,10 +1752,11 @@ function CyclePerformanceBackdrop({ checks }: { checks: DailyCheck[] }) {
           <stop offset="1" stopColor="#4d83ff" stopOpacity="0" />
         </linearGradient>
       </defs>
-      {[42, 82, 122].map((y) => <line className="today-chart-grid" x1="0" x2={width} y1={y} y2={y} key={y} />)}
       <path className="today-chart-area" d={area} />
       <path className="today-chart-line" d={line} />
-      {points.map((point, index) => <circle cx={point.x} cy={point.y} r={index === points.length - 1 ? 4 : 2} key={index} />)}
+      <line className="today-chart-guide" x1={latest.x} x2={latest.x} y1={latest.y} y2={height} />
+      <circle className="today-chart-halo" cx={latest.x} cy={latest.y} r="9" />
+      <circle className="today-chart-dot" cx={latest.x} cy={latest.y} r="3.5" />
     </svg>
   );
 }
@@ -1963,6 +1960,10 @@ function TodayView({
             <p>Tag {day} · noch {formatDays(Math.max(0, CYCLE_LENGTH - day))}</p>
           </div>
         </div>
+        <div className="today-chart-meta">
+          <span>ZYKLUSPERFORMANCE</span>
+          <strong>30T</strong>
+        </div>
         <div className="streak-row">
           <div>
             <span>CHECK</span>
@@ -2105,12 +2106,17 @@ function CycleView({ cycle }: { cycle: Cycle }) {
 }
 
 function ProgressView({ state, now }: { state: AppState; now: Date }) {
+  const [selectedDay, setSelectedDay] = useState<string | null>(null);
   const cycle = state.cycle!;
   const mirror = calculateMirror(state.checks);
   const checksByDay = new Map(state.checks.map((check) => [check.day, check]));
   const mirrorUnlocked = dateKeyLocal(now) > cycle.endDay;
   const strongestFocus = cycle.focuses[mirror.strongestFocus];
   const weakestFocus = cycle.focuses[mirror.weakestFocus];
+  const selectedCheck = selectedDay ? checksByDay.get(selectedDay) : null;
+  const selectedDayNumber = selectedDay
+    ? Math.max(1, cycleDayFor(cycle.startDay, selectedDay))
+    : null;
 
   return (
     <div className="view-stack">
@@ -2145,12 +2151,38 @@ function ProgressView({ state, now }: { state: AppState; now: Date }) {
                 : `score-${check.score}`
               : "empty";
             return (
-              <div className={`day-cell ${level}`} key={day} title={`${formatDay(day)}: ${check ? resultForScore(check.score) : "Offen"}`}>
+              <button
+                className={`day-cell ${level} ${selectedDay === day ? "selected" : ""}`}
+                key={day}
+                title={`${formatDay(day)}: ${check ? resultForScore(check.score) : "Offen"}`}
+                onClick={() => setSelectedDay((current) => current === day ? null : day)}
+              >
                 {index + 1}
-              </div>
+              </button>
             );
           })}
         </div>
+        {selectedDay && (
+          <div className="day-summary" role="status">
+            <header>
+              <div><span>TAG {String(selectedDayNumber).padStart(2, "0")}</span><strong>{formatDay(selectedDay)}</strong></div>
+              <b>{selectedCheck ? `${selectedCheck.score}%` : "—"}</b>
+            </header>
+            {selectedCheck?.status === "submitted" ? (
+              <div className="day-summary-lines">
+                {cycle.focuses.map((focus, index) => (
+                  <div key={focus.id}>
+                    <i className={selectedCheck.answers[index] ? "done" : "open"} />
+                    <span>{focus.name}</span>
+                    <strong>{selectedCheck.answers[index] ? "Erfüllt" : "Offen"}</strong>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p>{selectedCheck?.status === "missed" ? "Kein Daily Check abgegeben." : "Für diesen Tag gibt es noch keine Auswertung."}</p>
+            )}
+          </div>
+        )}
       </section>
       <section className="rank-preview-card">
         <div>
