@@ -1894,7 +1894,7 @@ function TodayView({
     <div className="view-stack">
       <section className="today-hero" data-tour="today-hero">
         <header className="today-hero-header">
-          <span>ZYKLUS 01</span>
+          <span>ASAS / TODAY</span>
           <time>{formatDay(today)}</time>
         </header>
         <div className="today-core">
@@ -1908,9 +1908,9 @@ function TodayView({
             </div>
           </div>
           <div className="today-message">
-            <span>HEUTE</span>
+            <span>TAGESSTATUS</span>
             <h1>{existing?.status === "submitted" ? resultForScore(existing.score) : "Linie halten."}</h1>
-            <p>Noch {formatDays(Math.max(0, CYCLE_LENGTH - day))}</p>
+            <p>Tag {day} · noch {formatDays(Math.max(0, CYCLE_LENGTH - day))}</p>
           </div>
         </div>
         <div className="streak-row">
@@ -1925,6 +1925,31 @@ function TodayView({
         </div>
       </section>
 
+      <section className="today-focus-primary" data-tour="focus-deck">
+        <header>
+          <span>HEUTIGER FOKUS</span>
+          <i>01</i>
+        </header>
+        <h2>{cycle.focuses[0]?.name}</h2>
+        <p>{cycle.focuses[0]?.dailyCriterion}</p>
+        <button onClick={() => document.querySelector<HTMLElement>(".focus-section details")?.click()}>
+          Details <span>↗</span>
+        </button>
+      </section>
+
+      <section className="status-rail" aria-label="Mirror und Rang">
+        <article>
+          <span>MIRROR</span>
+          <strong>{day >= CYCLE_LENGTH ? "Bereit" : `Tag ${day}/30`}</strong>
+          <i aria-hidden="true">◌</i>
+        </article>
+        <article>
+          <span>RANG</span>
+          <strong>Unranked</strong>
+          <i aria-hidden="true">—</i>
+        </article>
+      </section>
+
       <section className="cockpit-actions" aria-label="Schnellaktionen">
         <button data-tour="story-studio" disabled={!canShare} onClick={onShare}>
           <span className="cockpit-action-icon" aria-hidden="true">
@@ -1935,8 +1960,8 @@ function TodayView({
             </svg>
           </span>
           <span>
-            <strong>Story Studio</strong>
-            <small>{canShare ? "Bild oder Video" : "Nach deinem ersten Check"}</small>
+            <strong>Share Studio</strong>
+            <small>{canShare ? "Premium Overlay erstellen" : "Nach deinem ersten Check"}</small>
           </span>
           <i aria-hidden="true">›</i>
         </button>
@@ -1960,26 +1985,21 @@ function TodayView({
         </section>
       )}
 
-      <section className="focus-section" data-tour="focus-deck">
+      <section className="focus-section focus-secondary">
         <div className="section-heading">
-          <p>DEIN FOKUSDECK</p>
-          <span>Wischen →</span>
+          <p>WEITERE LINIEN</p>
+          <span>Tippen für Details</span>
         </div>
-        <div className="focus-deck">
-          {cycle.focuses.map((focus, index) => (
-            <article className={`today-focus ${focus.kind}`} key={focus.id}>
-              <header>
-                <span>0{index + 1}</span>
-                <i>{FOCUS_DEFINITIONS[focus.kind].shortTitle}</i>
-              </header>
-              <div>
-                <h2>{focus.name}</h2>
-                <p>{focus.dailyCriterion}</p>
-              </div>
-              <footer>Heute eindeutig prüfbar</footer>
-            </article>
-          ))}
-        </div>
+        {cycle.focuses.slice(1).map((focus, index) => (
+          <details className={`focus-ghost ${focus.kind}`} key={focus.id}>
+            <summary>
+              <span>0{index + 2}</span>
+              <strong>{focus.name}</strong>
+              <i>{FOCUS_DEFINITIONS[focus.kind].shortTitle} · ›</i>
+            </summary>
+            <p>{focus.dailyCriterion}</p>
+          </details>
+        ))}
       </section>
 
       <section className="check-action-card" data-tour="daily-check">

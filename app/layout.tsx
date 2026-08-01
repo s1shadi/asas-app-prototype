@@ -13,13 +13,10 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "ASAS App Lab",
-  description: "30 Tage. Drei Fokusse. Jeden Abend ehrliche Auswertung.",
+  title: "ASAS — Progress System",
+  description: "Dein Fokus. Dein täglicher Check. Dein sichtbarer Fortschritt.",
   applicationName: "ASAS",
   manifest: "/manifest.webmanifest",
-  other: {
-    "codex-preview": "development",
-  },
   icons: {
     icon: "/asas-icon.svg",
     shortcut: "/asas-icon.svg",

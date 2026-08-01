@@ -60,9 +60,9 @@ const LAYOUTS: Array<{
   label: string;
   meta: string;
 }> = [
-  { id: "trajectory", label: "Kurve", meta: "7 Tage" },
-  { id: "today", label: "Heute", meta: "3 Linien" },
-  { id: "rhythm", label: "Zyklus", meta: "30 Tage" },
+  { id: "trajectory", label: "Daily Score", meta: "Heute" },
+  { id: "today", label: "Rank Drop", meta: "Status" },
+  { id: "rhythm", label: "Mirror Result", meta: "30 Tage" },
 ];
 
 const resultForScore = (score: number) => {
@@ -139,7 +139,7 @@ const drawCover = (
 };
 
 const overlayHeight = (layout: StoryLayout) =>
-  layout === "today" ? 650 : layout === "rhythm" ? 720 : 760;
+  layout === "today" ? 620 : layout === "rhythm" ? 700 : 740;
 
 export function StoryStudio({
   check,
@@ -230,31 +230,13 @@ export function StoryStudio({
   );
 
   const drawCardBase = useCallback(
-    (context: CanvasRenderingContext2D) => {
+    () => {
       const width = 900 * placement.scale;
       const height = overlayHeight(layout) * placement.scale;
       const rawX = placement.x * CANVAS_WIDTH - width / 2;
       const rawY = placement.y * CANVAS_HEIGHT - height / 2;
       const x = clamp(rawX, 34, CANVAS_WIDTH - width - 34);
       const y = clamp(rawY, 80, CANVAS_HEIGHT - height - 80);
-      const radius = 48 * placement.scale;
-
-      context.save();
-      context.shadowColor = "rgba(0, 0, 0, .42)";
-      context.shadowBlur = 54;
-      context.shadowOffsetY = 24;
-      roundedRect(context, x, y, width, height, radius);
-      context.fillStyle = "rgba(12, 14, 18, .89)";
-      context.fill();
-      context.restore();
-
-      context.save();
-      roundedRect(context, x, y, width, height, radius);
-      context.strokeStyle = "rgba(255, 255, 255, .15)";
-      context.lineWidth = 2;
-      context.stroke();
-      context.restore();
-
       return { height, width, x, y, scale: placement.scale };
     },
     [layout, placement],
@@ -269,14 +251,21 @@ export function StoryStudio({
       const inset = 48 * box.scale;
       drawWordmark(context, box.x + inset, box.y + 42 * box.scale, 196 * box.scale);
       context.textAlign = "right";
-      context.fillStyle = "rgba(244, 245, 247, .58)";
+      context.fillStyle = "rgba(244, 248, 255, .72)";
       context.font = `${600 * box.scale} ${24 * box.scale}px Arial, sans-serif`;
       context.fillText(label, box.x + box.width - inset, box.y + 78 * box.scale);
       context.textAlign = "left";
+      const lineY = box.y + 116 * box.scale;
+      context.beginPath();
+      context.moveTo(box.x + inset, lineY);
+      context.lineTo(box.x + box.width - inset, lineY);
+      context.strokeStyle = "rgba(130, 168, 255, .55)";
+      context.lineWidth = 2 * box.scale;
+      context.stroke();
       if (username) {
         context.fillStyle = "rgba(244, 245, 247, .45)";
         context.font = `${500 * box.scale} ${22 * box.scale}px Arial, sans-serif`;
-        context.fillText(`@${username}`, box.x + inset, box.y + 126 * box.scale);
+        context.fillText(`@${username}`, box.x + inset, box.y + 154 * box.scale);
       }
     },
     [drawWordmark, username],
@@ -284,23 +273,30 @@ export function StoryStudio({
 
   const drawTrajectory = useCallback(
     (context: CanvasRenderingContext2D) => {
-      const box = drawCardBase(context);
+      const box = drawCardBase();
       const scale = box.scale;
       const inset = 48 * scale;
       drawHeader(context, box, `TAG ${String(cycleDay).padStart(2, "0")} / 30`);
 
-      context.fillStyle = "#f5f6f8";
-      context.font = `${760 * scale} ${62 * scale}px Arial, sans-serif`;
-      context.fillText("DEINE LINIE", box.x + inset, box.y + 210 * scale);
+      context.save();
+      context.shadowColor = "rgba(64, 116, 255, .55)";
+      context.shadowBlur = 32 * scale;
+      context.fillStyle = "#f8faff";
+      context.font = `${800 * scale} ${112 * scale}px Arial, sans-serif`;
+      context.fillText(String(check.score), box.x + inset, box.y + 300 * scale);
+      context.restore();
+      context.fillStyle = "rgba(230, 237, 255, .76)";
+      context.font = `${700 * scale} ${28 * scale}px Arial, sans-serif`;
+      context.fillText("DAILY SCORE  /  100", box.x + inset + 6 * scale, box.y + 344 * scale);
       context.textAlign = "right";
-      context.font = `${750 * scale} ${66 * scale}px Arial, sans-serif`;
-      context.fillText(`${check.score}%`, box.x + box.width - inset, box.y + 210 * scale);
+      context.font = `${700 * scale} ${28 * scale}px Arial, sans-serif`;
+      context.fillText(resultForScore(check.score).toUpperCase(), box.x + box.width - inset, box.y + 342 * scale);
       context.textAlign = "left";
 
       const chartX = box.x + inset;
-      const chartY = box.y + 278 * scale;
+      const chartY = box.y + 420 * scale;
       const chartWidth = box.width - inset * 2;
-      const chartHeight = 250 * scale;
+      const chartHeight = 170 * scale;
       const scores = sevenDayScores.length ? sevenDayScores : [0];
 
       context.strokeStyle = "rgba(255, 255, 255, .1)";
@@ -347,7 +343,7 @@ export function StoryStudio({
       context.fillStyle = scoreColor(check.score);
       context.fill();
 
-      const metricY = box.y + 625 * scale;
+      const metricY = box.y + 660 * scale;
       const metrics = [
         ["7-TAGE-SCHNITT", `${average(sevenDayScores)}%`],
         ["TREND", `${trend >= 0 ? "+" : ""}${trend}`],
@@ -368,13 +364,13 @@ export function StoryStudio({
 
   const drawToday = useCallback(
     (context: CanvasRenderingContext2D) => {
-      const box = drawCardBase(context);
+      const box = drawCardBase();
       const scale = box.scale;
       const inset = 48 * scale;
       drawHeader(context, box, `HEUTE · TAG ${String(cycleDay).padStart(2, "0")}`);
 
-      const ringX = box.x + 168 * scale;
-      const ringY = box.y + 315 * scale;
+      const ringX = box.x + 164 * scale;
+      const ringY = box.y + 330 * scale;
       context.beginPath();
       context.arc(ringX, ringY, 105 * scale, -Math.PI / 2, Math.PI * 1.5);
       context.strokeStyle = "rgba(255, 255, 255, .11)";
@@ -397,23 +393,24 @@ export function StoryStudio({
       context.fillText(`${check.score}%`, ringX, ringY + 20 * scale);
       context.textAlign = "left";
 
-      context.fillStyle = "#f5f6f8";
-      context.font = `${760 * scale} ${50 * scale}px Arial, sans-serif`;
-      context.fillText(resultForScore(check.score), box.x + 320 * scale, box.y + 280 * scale);
+      context.save();
+      context.shadowColor = "rgba(64, 116, 255, .55)";
+      context.shadowBlur = 28 * scale;
+      context.fillStyle = "#f8faff";
+      context.font = `${800 * scale} ${56 * scale}px Arial, sans-serif`;
+      context.fillText("RANK DROP", box.x + 320 * scale, box.y + 285 * scale);
+      context.restore();
       context.fillStyle = "rgba(244, 245, 247, .5)";
       context.font = `${550 * scale} ${25 * scale}px Arial, sans-serif`;
       context.fillText(
-        `${check.completed} von 3 Linien umgesetzt`,
+        `TAG ${String(cycleDay).padStart(2, "0")} · ${check.completed}/3 LINIEN`,
         box.x + 320 * scale,
         box.y + 330 * scale,
       );
 
-      const rowY = box.y + 485 * scale;
+      const rowY = box.y + 500 * scale;
       check.answers.slice(0, 3).forEach((answer, index) => {
         const x = box.x + inset + index * ((box.width - inset * 2) / 3);
-        context.fillStyle = answer ? "rgba(167, 232, 198, .15)" : "rgba(235, 143, 143, .12)";
-        roundedRect(context, x, rowY, 230 * scale, 86 * scale, 26 * scale);
-        context.fill();
         context.fillStyle = answer ? "#a7e8c6" : "#eb8f8f";
         context.font = `${760 * scale} ${24 * scale}px Arial, sans-serif`;
         context.fillText(`0${index + 1}  ${answer ? "GEHALTEN" : "OFFEN"}`, x + 20 * scale, rowY + 53 * scale);
@@ -424,19 +421,26 @@ export function StoryStudio({
 
   const drawRhythm = useCallback(
     (context: CanvasRenderingContext2D) => {
-      const box = drawCardBase(context);
+      const box = drawCardBase();
       const scale = box.scale;
       const inset = 48 * scale;
       drawHeader(context, box, `ZYKLUS · TAG ${String(cycleDay).padStart(2, "0")}`);
 
-      context.fillStyle = "#f5f6f8";
-      context.font = `${760 * scale} ${58 * scale}px Arial, sans-serif`;
-      context.fillText("30 TAGE / EINE STRECKE", box.x + inset, box.y + 208 * scale);
+      context.save();
+      context.shadowColor = "rgba(64, 116, 255, .5)";
+      context.shadowBlur = 30 * scale;
+      context.fillStyle = "#f8faff";
+      context.font = `${800 * scale} ${62 * scale}px Arial, sans-serif`;
+      context.fillText("MIRROR RESULT", box.x + inset, box.y + 230 * scale);
+      context.restore();
+      context.fillStyle = "rgba(231, 238, 255, .62)";
+      context.font = `${650 * scale} ${24 * scale}px Arial, sans-serif`;
+      context.fillText(`${average(submittedChecks.map((item) => item.score))}% GESAMTUMSETZUNG`, box.x + inset, box.y + 275 * scale);
 
       const columns = 10;
       const gap = 12 * scale;
       const cell = (box.width - inset * 2 - gap * (columns - 1)) / columns;
-      const gridY = box.y + 278 * scale;
+      const gridY = box.y + 340 * scale;
       Array.from({ length: 30 }, (_, index) => {
         const day = addDays(cycleStartDay, index);
         const item = checksByDay.get(day);
@@ -461,7 +465,7 @@ export function StoryStudio({
         ["VOLLE TAGE", String(fullDays)],
         ["STREAK", String(streak)],
       ];
-      const metricY = box.y + 615 * scale;
+      const metricY = box.y + 650 * scale;
       metrics.forEach(([label, value], index) => {
         const x = box.x + inset + index * ((box.width - inset * 2) / 3);
         context.fillStyle = "#f5f6f8";
@@ -472,7 +476,7 @@ export function StoryStudio({
         context.fillText(label, x, metricY + 34 * scale);
       });
     },
-    [checksByDay, cycleDay, cycleStartDay, drawCardBase, drawHeader, fullDays, streak, submittedChecks.length],
+    [checksByDay, cycleDay, cycleStartDay, drawCardBase, drawHeader, fullDays, streak, submittedChecks],
   );
 
   const drawScene = useCallback(
@@ -720,8 +724,8 @@ export function StoryStudio({
       <section className="story-studio-v2">
         <header className="story-studio-header">
           <div>
-            <span>STORY STUDIO</span>
-            <h2>Dein Fortschritt. Dein Layout.</h2>
+            <span>SHARE STUDIO</span>
+            <h2>Mach deinen Fortschritt sichtbar.</h2>
           </div>
           <button onClick={onClose} aria-label="Story Studio schließen">×</button>
         </header>
@@ -834,7 +838,7 @@ export function StoryStudio({
               ? "Story-Video erstellen"
               : "Story-Bild erstellen"}
         </button>
-        <p className="story-privacy">Nur Statistiken werden eingeblendet. Deine Fokusnamen bleiben privat.</p>
+        <p className="story-privacy">Transparente Overlays. Keine Boxen. Fokusnamen bleiben privat.</p>
         {error && <p className="share-error" role="alert">{error}</p>}
 
         {rendered && (
