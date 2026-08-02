@@ -1853,7 +1853,7 @@ function CyclePerformanceBackdrop({ checks }: { checks: DailyCheck[] }) {
       <line className="today-chart-grid" x1="0" x2={width} y1="86" y2="86" />
       <line className="today-chart-grid" x1="0" x2={width} y1="130" y2="130" />
       <path className="today-chart-area" d={area} />
-      <path className="today-chart-line" d={line} />
+      <path className="today-chart-line" d={line} pathLength="1" />
       <line className="today-chart-guide" x1={latest.x} x2={latest.x} y1={latest.y} y2={height} />
       <circle className="today-chart-halo" cx={latest.x} cy={latest.y} r="9" />
       <circle className="today-chart-dot" cx={latest.x} cy={latest.y} r="3.5" />
@@ -2106,13 +2106,13 @@ function TodayView({
             <small>TAGE</small>
           </article>
           <article>
-            <i className="metric-check" aria-hidden="true" />
+            <i className="metric-check" aria-hidden="true"><b /><b /></i>
             <span>CHECKS</span>
             <strong>{existing?.status === "submitted" ? `${existing.completed}/3` : "—/3"}</strong>
             <small>HEUTE</small>
           </article>
           <article>
-            <i className="metric-progress" aria-hidden="true"><b /><b /><b /></i>
+            <i className="metric-progress" aria-hidden="true"><b /><b /><b /><b /></i>
             <span>FORTSCHRITT</span>
             <strong>{Math.round(progress)}<b>%</b></strong>
             <small>ZUM ZIEL</small>

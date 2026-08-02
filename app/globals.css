@@ -6592,12 +6592,11 @@ body {
 .today-hero > *:not(.today-performance) { position:relative;z-index:2; }
 .today-performance { bottom:-4px;height:72%;left:0;opacity:.72;position:absolute;width:100%;z-index:0; }
 .today-chart-grid { stroke:rgba(141,169,226,.09);stroke-width:1; }
-.today-chart-area { fill:url(#today-chart-fill); }
+.today-chart-area { animation:chart-area-in .9s .34s cubic-bezier(.16,1,.3,1) both;fill:url(#today-chart-fill); }
 .today-chart-line {
   animation: chart-draw 1.25s cubic-bezier(.16,1,.3,1) both;
   fill:none;
   filter:drop-shadow(0 0 8px rgba(75,129,255,.45));
-  path-length:1;
   stroke:#5d8cff;
   stroke-dasharray:1;
   stroke-dashoffset:1;
@@ -6689,14 +6688,15 @@ body {
 .summary-answers button { animation:focus-rise .45s cubic-bezier(.16,1,.3,1) both; }
 .summary-answers button:nth-child(2){animation-delay:.08s}.summary-answers button:nth-child(3){animation-delay:.16s}
 
-@keyframes chart-draw { to { stroke-dashoffset:0; } }
+@keyframes chart-draw { from { stroke-dashoffset:1; } to { stroke-dashoffset:0; } }
+@keyframes chart-area-in { from { opacity:0;transform:translateY(5px); } to { opacity:1;transform:translateY(0); } }
 @keyframes orbit-arrive { from { opacity:0;transform:scale(.72) rotate(-35deg); } to { opacity:1;transform:scale(1) rotate(0); } }
 @keyframes ring-breathe { 0%,100% { filter:brightness(1);transform:scale(1); } 50% { filter:brightness(1.16);transform:scale(1.025); } }
 @keyframes focus-rise { from { opacity:0;transform:translateY(13px); } to { opacity:1;transform:translateY(0); } }
 @keyframes score-pop { 0% { opacity:0;transform:scale(.65) rotate(-18deg); } 70% { opacity:1;transform:scale(1.05) rotate(2deg); } 100% { transform:scale(1) rotate(0); } }
 
 @media (prefers-reduced-motion:reduce) {
-  .today-chart-line,.cycle-counter,.cycle-counter::before,.focus-system-row,.score-ring,.check-summary h2,.summary-answers button { animation:none !important; }
+  .today-chart-line,.today-chart-area,.cycle-counter,.cycle-counter::before,.focus-system-row,.score-ring,.check-summary h2,.summary-answers button { animation:none !important; }
 }
 
 /* V10 — Revolut-like performance clarity and richer app hierarchy */
@@ -7126,21 +7126,26 @@ html[data-asas-theme="chrome"] .trajectory-line { stroke:#edf1f6; } html[data-as
   border-radius:0;
   color:var(--today-accent-bright);
   display:block !important;
-  height:20px !important;
+  height:19px !important;
   position:relative;
-  width:20px !important;
+  width:24px !important;
 }
-.metric-check::before {
-  border:solid currentColor;
-  border-width:0 1.8px 1.8px 0;
-  content:"";
-  filter:drop-shadow(0 0 3px var(--today-glow));
-  height:14px;
-  left:7px;
+.metric-check b {
+  background:currentColor;
+  border-radius:99px;
+  height:1.8px;
+  left:2px;
   position:absolute;
-  top:0;
-  transform:rotate(45deg);
-  width:7px;
+  top:10px;
+  transform:rotate(43deg);
+  transform-origin:0 50%;
+  width:8px;
+}
+.metric-check b:nth-child(2) {
+  left:7px;
+  top:15px;
+  transform:rotate(-48deg);
+  width:17px;
 }
 .metric-progress {
   background:none;
@@ -7157,22 +7162,38 @@ html[data-asas-theme="chrome"] .trajectory-line { stroke:#edf1f6; } html[data-as
   height:1.6px;
   left:0;
   position:absolute;
-  top:14px;
-  transform:rotate(-34deg);
+  top:15px;
+  transform:rotate(-40deg);
   transform-origin:0 50%;
-  width:11px;
+  width:9px;
 }
 .metric-progress b:nth-child(2) {
-  left:9px;
-  top:8px;
-  transform:rotate(26deg);
+  left:7px;
+  top:10px;
+  transform:rotate(27deg);
   width:8px;
 }
 .metric-progress b:nth-child(3) {
-  left:16px;
-  top:11px;
-  transform:rotate(-40deg);
-  width:14px;
+  left:14px;
+  top:13px;
+  transform:rotate(-45deg);
+  width:11px;
+}
+.metric-progress b:nth-child(4) {
+  left:21px;
+  top:6px;
+  transform:rotate(-27deg);
+  width:7px;
+}
+.metric-progress::after {
+  background:currentColor;
+  bottom:0;
+  content:"";
+  height:1px;
+  left:0;
+  opacity:.16;
+  position:absolute;
+  width:27px;
 }
 .today-metrics span { color:#939db0;font-size:8px;font-weight:700;letter-spacing:.2em; }
 .today-metrics strong { font-size:28px;font-weight:550;letter-spacing:-.06em;margin-top:7px; }
