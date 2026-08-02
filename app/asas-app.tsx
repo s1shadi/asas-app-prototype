@@ -2062,6 +2062,30 @@ function TodayView({
   const cycleAverage = submittedScores.length
     ? Math.round(submittedScores.reduce((sum, score) => sum + score, 0) / submittedScores.length)
     : 0;
+  const [animatedPerformance, setAnimatedPerformance] = useState(0);
+
+  useEffect(() => {
+    let frame = 0;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      frame = window.requestAnimationFrame(() => setAnimatedPerformance(cycleAverage));
+      return () => window.cancelAnimationFrame(frame);
+    }
+
+    let startedAt: number | null = null;
+    const duration = 760;
+
+    const countUp = (timestamp: number) => {
+      startedAt ??= timestamp;
+      const elapsed = Math.min(1, (timestamp - startedAt) / duration);
+      const eased = 1 - Math.pow(1 - elapsed, 3);
+      setAnimatedPerformance(Math.round(cycleAverage * eased));
+      if (elapsed < 1) frame = window.requestAnimationFrame(countUp);
+    };
+
+    frame = window.requestAnimationFrame(countUp);
+    return () => window.cancelAnimationFrame(frame);
+  }, [cycleAverage]);
+
   const rank = rankForChecks(state.checks);
 
   let buttonLabel = "Daily Check starten";
@@ -2101,7 +2125,7 @@ function TodayView({
         </header>
         <div className="today-performance-value">
           <span>PERFORMANCE</span>
-          <div><strong>{cycleAverage}</strong><em>%</em></div>
+          <div><strong>{animatedPerformance}</strong><em>%</em></div>
           <p><i /> HEUTE · {existing?.status === "submitted" ? resultForScore(existing.score) : "Linie halten"}</p>
         </div>
         <div className="today-metrics">

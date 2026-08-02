@@ -7557,13 +7557,13 @@ html[data-asas-theme="chrome"] {
   color:var(--today-accent-bright);
   display:flex !important;
   font-family:-apple-system,BlinkMacSystemFont,"Segoe UI Symbol",sans-serif;
-  font-size:24px;
+  font-size:20px;
   font-style:normal;
-  font-weight:650;
+  font-weight:600;
   height:22px !important;
   justify-content:center;
   line-height:1;
-  text-shadow:0 0 9px var(--today-glow);
+  text-shadow:0 0 7px var(--today-glow);
   width:25px !important;
 }
 .metric-check b { display:none; }
@@ -7680,4 +7680,10 @@ html[data-asas-theme="chrome"] {
   .app-content.tab-motion-forward,
   .app-content.tab-motion-backward { animation:none; }
   .bottom-nav .nav-glider { transition:none; }
+}
+
+/* V27 — stable premium count-up typography */
+.today-performance-value strong {
+  font-variant-numeric:tabular-nums;
+  min-width:1.55ch;
 }
