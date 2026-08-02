@@ -7121,9 +7121,39 @@ html[data-asas-theme="chrome"] .trajectory-line { stroke:#edf1f6; } html[data-as
   width:22px !important;
 }
 .metric-flame b { background:rgba(4,9,17,.74);border-radius:65% 35% 60% 45%;bottom:3px;height:11px;left:8px;position:absolute;transform:rotate(7deg);width:7px; }
-.metric-check { border:1.5px solid #578cf9;border-radius:50%;font-size:11px;font-style:normal; }
-.metric-progress { border:1.5px solid #b9c4d7;border-radius:50%;position:relative; }
-.metric-progress::after { border:1.5px solid #b9c4d7;border-radius:50%;content:"";height:7px;width:7px; }
+.metric-check {
+  border:0;
+  border-radius:0;
+  color:var(--today-accent);
+  font-size:23px;
+  font-style:normal;
+  font-weight:350;
+  line-height:1;
+}
+.metric-progress {
+  background:
+    linear-gradient(135deg,transparent 42%,currentColor 43% 56%,transparent 57%) 0 9px/9px 9px no-repeat,
+    linear-gradient(45deg,transparent 42%,currentColor 43% 56%,transparent 57%) 8px 8px/8px 8px no-repeat,
+    linear-gradient(135deg,transparent 42%,currentColor 43% 56%,transparent 57%) 15px 2px/11px 11px no-repeat;
+  border:0;
+  border-radius:0;
+  color:var(--today-accent-bright);
+  height:21px !important;
+  position:relative;
+  width:27px !important;
+}
+.metric-progress::after {
+  background:currentColor;
+  border:0;
+  border-radius:50%;
+  box-shadow:0 0 7px var(--today-glow);
+  content:"";
+  height:3px;
+  position:absolute;
+  right:0;
+  top:1px;
+  width:3px;
+}
 .today-metrics span { color:#939db0;font-size:8px;font-weight:700;letter-spacing:.2em; }
 .today-metrics strong { font-size:28px;font-weight:550;letter-spacing:-.06em;margin-top:7px; }
 .today-metrics strong b { font-size:14px;font-weight:550;margin-left:2px; }
