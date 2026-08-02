@@ -7079,11 +7079,11 @@ html[data-asas-theme="chrome"] .trajectory-line { stroke:#edf1f6; } html[data-as
   bottom:auto;
   height:150px;
   left:5px;
-  right:-34px;
+  right:-10px;
   top:268px;
   width:auto;
-  -webkit-mask-image:linear-gradient(90deg,transparent 0,#000 8%,#000 91%,transparent 100%);
-  mask-image:linear-gradient(90deg,transparent 0,#000 8%,#000 91%,transparent 100%);
+  -webkit-mask-image:linear-gradient(90deg,transparent 0,#000 8%,#000 100%);
+  mask-image:linear-gradient(90deg,transparent 0,#000 8%,#000 100%);
 }
 .tab-today .today-chart-line { filter:drop-shadow(0 0 10px var(--today-glow));stroke:var(--today-accent); }
 .tab-today .today-chart-halo { fill:var(--today-fill);stroke:var(--today-accent-bright); }
