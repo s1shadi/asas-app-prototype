@@ -654,12 +654,14 @@ const APP_THEMES: Array<{ id: ThemeName; label: string; meta: string }> = [
   { id: "chrome", label: "White Chrome", meta: "Silber · clean · futuristisch" },
 ];
 
+function storedTheme(): ThemeName {
+  if (typeof window === "undefined") return "blue";
+  const stored = window.localStorage.getItem("asas-theme");
+  return stored === "bronze" || stored === "chrome" ? stored : "blue";
+}
+
 function ThemeSwitcher() {
-  const [theme, setTheme] = useState<ThemeName>(() => {
-    if (typeof window === "undefined") return "blue";
-    const stored = window.localStorage.getItem("asas-theme");
-    return stored === "bronze" || stored === "chrome" ? stored : "blue";
-  });
+  const [theme, setTheme] = useState<ThemeName>(storedTheme);
   const [open, setOpen] = useState(false);
 
   useEffect(() => {
@@ -2761,6 +2763,10 @@ export default function AsasApp() {
     () => (state.demo.enabled ? new Date(state.demo.nowIso) : realNow),
     [realNow, state.demo.enabled, state.demo.nowIso],
   );
+
+  useEffect(() => {
+    document.documentElement.dataset.asasTheme = storedTheme();
+  }, []);
 
   useEffect(() => {
     loadState<Partial<AppState>>()

@@ -7687,3 +7687,42 @@ html[data-asas-theme="chrome"] {
   font-variant-numeric:tabular-nums;
   min-width:1.55ch;
 }
+
+/* V28 — persistent theme polish and one source of truth for every accent glow */
+.check-action-card {
+  box-shadow:
+    inset 0 1px 0 rgba(255,255,255,.075),
+    0 18px 42px rgba(0,0,0,.28),
+    0 0 30px color-mix(in srgb,var(--theme-accent-glow),transparent 84%);
+}
+.check-action-card .primary-button {
+  background:linear-gradient(145deg,var(--blue-bright),var(--blue));
+  box-shadow:
+    0 10px 26px color-mix(in srgb,var(--theme-accent-glow),transparent 45%),
+    inset 0 1px 0 rgba(255,255,255,.2);
+}
+.check-action-card .primary-button:disabled {
+  box-shadow:
+    0 8px 20px color-mix(in srgb,var(--theme-accent-glow),transparent 68%),
+    inset 0 1px 0 rgba(255,255,255,.1);
+}
+.check-reflection textarea:focus {
+  border-color:var(--blue-bright);
+  box-shadow:0 0 0 3px var(--theme-accent-soft),0 0 18px color-mix(in srgb,var(--theme-accent-glow),transparent 72%);
+}
+.story-trigger:not(:disabled),
+.profile-trigger.active,
+.theme-options>button.active {
+  box-shadow:0 0 20px color-mix(in srgb,var(--theme-accent-glow),transparent 72%),inset 0 1px 0 rgba(255,255,255,.08);
+}
+.primary-button,
+.today-result-card button,
+.story-export-button,
+.answer-button.yes {
+  box-shadow:0 10px 28px color-mix(in srgb,var(--theme-accent-glow),transparent 48%);
+}
+.rank-preview-card .rank-progress>i,
+.modal-progress i,
+.switch.active {
+  box-shadow:0 0 11px var(--theme-accent-glow);
+}
