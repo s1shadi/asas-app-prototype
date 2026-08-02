@@ -1807,9 +1807,7 @@ function CyclePerformanceBackdrop({ checks }: { checks: DailyCheck[] }) {
   }));
   const line = points.reduce((path, point, index) => {
     if (index === 0) return `M${point.x},${point.y}`;
-    const previous = points[index - 1];
-    const midpoint = (previous.x + point.x) / 2;
-    return `${path} C${midpoint},${previous.y} ${midpoint},${point.y} ${point.x},${point.y}`;
+    return `${path} L${point.x},${point.y}`;
   }, "");
   const area = `${line} L${width},${height} L0,${height} Z`;
   const latest = points.at(-1)!;
@@ -1821,6 +1819,9 @@ function CyclePerformanceBackdrop({ checks }: { checks: DailyCheck[] }) {
           <stop className="today-chart-fill-end" offset="1" />
         </linearGradient>
       </defs>
+      <line className="today-chart-grid" x1="0" x2={width} y1="42" y2="42" />
+      <line className="today-chart-grid" x1="0" x2={width} y1="86" y2="86" />
+      <line className="today-chart-grid" x1="0" x2={width} y1="130" y2="130" />
       <path className="today-chart-area" d={area} />
       <path className="today-chart-line" d={line} />
       <line className="today-chart-guide" x1={latest.x} x2={latest.x} y1={latest.y} y2={height} />
