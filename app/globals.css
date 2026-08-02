@@ -7078,10 +7078,11 @@ html[data-asas-theme="chrome"] .trajectory-line { stroke:#edf1f6; } html[data-as
 .tab-today .today-performance {
   bottom:auto;
   height:150px;
-  left:5px;
-  right:-10px;
+  left:-8px;
+  max-width:none;
+  right:auto;
   top:268px;
-  width:auto;
+  width:calc(100% + 24px);
   -webkit-mask-image:linear-gradient(90deg,transparent 0,#000 8%,#000 100%);
   mask-image:linear-gradient(90deg,transparent 0,#000 8%,#000 100%);
 }
@@ -7204,3 +7205,12 @@ html[data-asas-theme="chrome"] .metric-flame b { background:rgba(12,15,19,.78); 
 
 html[data-asas-theme="bronze"] .focus-system-row.expanded { background:linear-gradient(145deg,rgba(67,43,28,.86),rgba(22,14,9,.92));border-color:rgba(203,146,91,.16); }
 html[data-asas-theme="chrome"] .focus-system-row.expanded { background:linear-gradient(145deg,rgba(59,66,77,.72),rgba(17,20,25,.92));border-color:rgba(235,240,247,.14); }
+
+/* V18.1 — explicit SVG sizing and protected final Mirror section */
+.mirror-next-move {
+  box-sizing:border-box;
+  margin-top:0;
+  padding:20px 20px calc(32px + env(safe-area-inset-bottom));
+  width:100%;
+}
+.tab-progress .app-content { padding-bottom:24px; }
