@@ -4,18 +4,24 @@ import { profiles } from "../../../db/schema";
 
 const USER_EMAIL_HEADER = "oai-authenticated-user-email";
 const USERNAME_PATTERN = /^[a-z0-9._]{3,20}$/;
+const USERNAME_CHANGE_INTERVAL_MS = 28 * 24 * 60 * 60 * 1000;
 
 function authenticatedEmail(request: Request) {
   return request.headers.get(USER_EMAIL_HEADER)?.trim().toLowerCase() ?? null;
 }
 
 function publicProfile(profile: typeof profiles.$inferSelect) {
+  const lastUsernameChange = profile.usernameChangedAt ?? profile.createdAt;
+  const usernameChangeAvailableAt = new Date(
+    new Date(lastUsernameChange).getTime() + USERNAME_CHANGE_INTERVAL_MS,
+  ).toISOString();
   return {
     username: profile.username,
     displayName: profile.displayName,
     bio: profile.bio,
     avatarUrl: profile.avatarKey ? `/api/profile/avatar?v=${encodeURIComponent(profile.updatedAt)}` : "",
-    usernameLocked: true,
+    usernameLocked: Date.now() < new Date(usernameChangeAvailableAt).getTime(),
+    usernameChangeAvailableAt,
   };
 }
 
@@ -70,10 +76,33 @@ export async function POST(request: Request) {
 
   if (existing) {
     if (existing.username !== username) {
-      return Response.json(
-        { error: "Dein Username ist nach der Reservierung fest vergeben." },
-        { status: 409 },
+      const lastChange = existing.usernameChangedAt ?? existing.createdAt;
+      const changeAvailableAt = new Date(
+        new Date(lastChange).getTime() + USERNAME_CHANGE_INTERVAL_MS,
       );
+      if (Date.now() < changeAvailableAt.getTime()) {
+        return Response.json(
+          { error: `Du kannst deinen Username ab ${changeAvailableAt.toLocaleDateString("de-DE")} wieder ändern.` },
+          { status: 409 },
+        );
+      }
+      try {
+        const now = new Date().toISOString();
+        const [updated] = await db
+          .update(profiles)
+          .set({ username, displayName, bio, usernameChangedAt: now, updatedAt: now })
+          .where(eq(profiles.id, existing.id))
+          .returning();
+        return Response.json(
+          { profile: publicProfile(updated) },
+          { headers: PRIVATE_JSON_HEADERS },
+        );
+      } catch (error) {
+        if (isUniqueViolation(error)) {
+          return Response.json({ error: "Dieser Username ist bereits vergeben." }, { status: 409 });
+        }
+        throw error;
+      }
     }
     const [updated] = await db
       .update(profiles)
@@ -95,6 +124,7 @@ export async function POST(request: Request) {
         username,
         displayName,
         bio,
+        usernameChangedAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
       })
       .returning();

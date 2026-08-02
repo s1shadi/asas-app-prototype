@@ -67,6 +67,7 @@ type UserProfile = {
   bio: string;
   avatarUrl: string;
   usernameLocked: boolean;
+  usernameChangeAvailableAt: string;
 };
 
 type AppState = {
@@ -89,6 +90,7 @@ const EMPTY_PROFILE: UserProfile = {
   bio: "",
   avatarUrl: "",
   usernameLocked: false,
+  usernameChangeAvailableAt: "",
 };
 
 const focusTemplate = (kind: FocusKind): Focus => ({
@@ -2598,8 +2600,10 @@ function ProfileView({
           </div>
           <small>
             {profile.usernameLocked
-              ? "Dieser Username ist dauerhaft deinem Konto zugeordnet."
-              : "3–20 Zeichen. Nach der ersten Reservierung nicht mehr änderbar."}
+              ? `Nächste Änderung ab ${profile.usernameChangeAvailableAt ? new Date(profile.usernameChangeAvailableAt).toLocaleDateString("de-DE") : "in 28 Tagen"}.`
+              : profile.username
+                ? "Du kannst deinen Username jetzt ändern. Danach wieder in 28 Tagen."
+                : "3–20 Zeichen. Anschließend alle 28 Tage änderbar."}
           </small>
         </label>
         <label>
@@ -2615,7 +2619,7 @@ function ProfileView({
         </label>
         {profileError && <p className="profile-error" role="alert">{profileError}</p>}
         <button className="primary-button" disabled={profileStatus === "saving" || profileStatus === "loading"} onClick={saveProfile}>
-          {profileStatus === "saving" ? "Wird gespeichert …" : profile.usernameLocked ? "Profil aktualisieren" : "Username reservieren"}
+          {profileStatus === "saving" ? "Wird gespeichert …" : profile.usernameLocked ? "Profil aktualisieren" : profile.username ? "Profil und Username speichern" : "Username reservieren"}
         </button>
       </section>
 

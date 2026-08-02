@@ -15,6 +15,18 @@ test("reserves profiles in shared storage with a unique username index", async (
   assert.match(migration, /CREATE UNIQUE INDEX `profiles_owner_email_unique`/);
 });
 
+test("allows username changes only after 28 days", async () => {
+  const route = await readFile(new URL("../app/api/profile/route.ts", import.meta.url), "utf8");
+  const migration = await readFile(
+    new URL("../drizzle/0001_amazing_jocasta.sql", import.meta.url),
+    "utf8",
+  );
+
+  assert.match(route, /28 \* 24 \* 60 \* 60 \* 1000/);
+  assert.match(route, /usernameChangedAt/);
+  assert.match(migration, /ADD `username_changed_at` text/);
+});
+
 test("keeps Story Studio discoverable and accepts images and videos", async () => {
   const source = await readFile(new URL("../app/asas-app.tsx", import.meta.url), "utf8");
   const studio = await readFile(new URL("../app/story-studio.tsx", import.meta.url), "utf8");
