@@ -603,6 +603,12 @@ type AppTab = PrimaryTab | "profile";
 type AppIconName = PrimaryTab | "profile";
 type ThemeName = "blue" | "bronze" | "chrome";
 
+const PRIMARY_TABS: ReadonlyArray<{ id: PrimaryTab; label: string }> = [
+  { id: "today", label: "Heute" },
+  { id: "cycle", label: "Zyklus" },
+  { id: "progress", label: "Fortschritt" },
+];
+
 function AppIcon({ name }: { name: AppIconName }) {
   if (name === "today") {
     return (
@@ -2106,13 +2112,13 @@ function TodayView({
             <small>TAGE</small>
           </article>
           <article>
-            <i className="metric-check" aria-hidden="true"><b /><b /></i>
+            <i className="metric-check" aria-hidden="true">&#10004;&#65038;</i>
             <span>CHECKS</span>
             <strong>{existing?.status === "submitted" ? `${existing.completed}/3` : "—/3"}</strong>
             <small>HEUTE</small>
           </article>
           <article>
-            <i className="metric-progress" aria-hidden="true"><b /><b /><b /><b /></i>
+            <i className="metric-progress" aria-hidden="true"><AppIcon name="progress" /></i>
             <span>FORTSCHRITT</span>
             <strong>{Math.round(progress)}<b>%</b></strong>
             <small>ZUM ZIEL</small>
@@ -2719,7 +2725,9 @@ export default function AsasApp() {
   const [checkOpen, setCheckOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
   const [resetOpen, setResetOpen] = useState(false);
+  const [tabMotion, setTabMotion] = useState<"forward" | "backward">("forward");
   const lastReminderDay = useRef<string | null>(null);
+  const swipeStart = useRef<{ x: number; y: number } | null>(null);
 
   const update = useCallback(
     (recipe: (current: AppState) => AppState) => setState(recipe),
@@ -2895,10 +2903,44 @@ export default function AsasApp() {
   const streaks = calculateStreaks(visibleChecks);
   const currentRank = rankForChecks(visibleChecks);
 
+  const navigateToTab = (nextTab: AppTab) => {
+    if (nextTab === tab) return;
+    const currentIndex = PRIMARY_TABS.findIndex(({ id }) => id === tab);
+    const nextIndex = PRIMARY_TABS.findIndex(({ id }) => id === nextTab);
+    setTabMotion(
+      currentIndex >= 0 && nextIndex >= 0 && nextIndex > currentIndex
+        ? "forward"
+        : "backward",
+    );
+    setTab(nextTab);
+  };
+
+  const handleSwipeStart = (event: React.TouchEvent<HTMLElement>) => {
+    if (tab === "profile") return;
+    const touch = event.touches[0];
+    swipeStart.current = { x: touch.clientX, y: touch.clientY };
+  };
+
+  const handleSwipeEnd = (event: React.TouchEvent<HTMLElement>) => {
+    const start = swipeStart.current;
+    swipeStart.current = null;
+    if (!start || tab === "profile") return;
+
+    const touch = event.changedTouches[0];
+    const deltaX = touch.clientX - start.x;
+    const deltaY = touch.clientY - start.y;
+    if (Math.abs(deltaX) < 52 || Math.abs(deltaX) <= Math.abs(deltaY) * 1.2) return;
+
+    const currentIndex = PRIMARY_TABS.findIndex(({ id }) => id === tab);
+    const nextIndex = currentIndex + (deltaX < 0 ? 1 : -1);
+    const nextTab = PRIMARY_TABS[nextIndex]?.id;
+    if (nextTab) navigateToTab(nextTab);
+  };
+
   return (
     <main className={`app-shell tab-${tab}`}>
       <header className="app-header">
-        <button className="wordmark-button" onClick={() => setTab("today")}>
+        <button className="wordmark-button" onClick={() => navigateToTab("today")}>
           {/* Static brand asset; intrinsic size is handled by the app header. */}
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img className="header-wordmark" src="/asas-wordmark-white.png" alt="ASAS" />
@@ -2920,7 +2962,7 @@ export default function AsasApp() {
             aria-label="Profil und Einstellungen"
             className={tab === "profile" ? "profile-trigger active" : "profile-trigger"}
             data-tour="profile"
-            onClick={() => setTab("profile")}
+            onClick={() => navigateToTab("profile")}
           >
             {state.profile?.avatarUrl ? (
               // Same-origin authenticated profile image.
@@ -2932,7 +2974,13 @@ export default function AsasApp() {
           </button>
         </div>
       </header>
-      <section className="app-content">
+      <section
+        className={`app-content tab-motion-${tabMotion}`}
+        key={tab}
+        onTouchCancel={() => { swipeStart.current = null; }}
+        onTouchEnd={handleSwipeEnd}
+        onTouchStart={handleSwipeStart}
+      >
         {tab === "today" && (
           <TodayView
             state={visibleState}
@@ -2951,24 +2999,33 @@ export default function AsasApp() {
             onReset={() => setResetOpen(true)}
             onRestartTour={() => {
               update((current) => ({ ...current, appTourCompleted: false }));
-              setTab("today");
+              navigateToTab("today");
             }}
           />
         )}
       </section>
-      <nav className="bottom-nav" aria-label="Hauptnavigation">
-        {[
-          ["today", "Heute"],
-          ["cycle", "Zyklus"],
-          ["progress", "Fortschritt"],
-        ].map(([id, label]) => (
+      <nav
+        className="bottom-nav"
+        aria-label="Hauptnavigation"
+        onTouchCancel={() => { swipeStart.current = null; }}
+        onTouchEnd={handleSwipeEnd}
+        onTouchStart={handleSwipeStart}
+      >
+        <span
+          aria-hidden="true"
+          className={`nav-glider ${tab === "profile" ? "hidden" : ""}`}
+          style={{
+            "--nav-index": Math.max(0, PRIMARY_TABS.findIndex(({ id }) => id === tab)),
+          } as React.CSSProperties}
+        />
+        {PRIMARY_TABS.map(({ id, label }) => (
           <button
             className={tab === id ? "active" : ""}
             data-tour={`tab-${id}`}
             key={id}
-            onClick={() => setTab(id as typeof tab)}
+            onClick={() => navigateToTab(id)}
           >
-            <AppIcon name={id as PrimaryTab} />
+            <AppIcon name={id} />
             <span>{label}</span>
           </button>
         ))}

@@ -7549,3 +7549,135 @@ html[data-asas-theme="chrome"] {
 :is(html[data-asas-theme="bronze"],html[data-asas-theme="chrome"]) .focus-quick-detail b,
 :is(html[data-asas-theme="bronze"],html[data-asas-theme="chrome"]) .cycle-lane small,
 :is(html[data-asas-theme="bronze"],html[data-asas-theme="chrome"]) .cycle-lane summary>i { color:var(--theme-accent-text); }
+
+/* V26 — shared premium glyphs, swipe navigation and Apple-like liquid glass */
+.metric-check {
+  align-items:center;
+  border:0;
+  color:var(--today-accent-bright);
+  display:flex !important;
+  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI Symbol",sans-serif;
+  font-size:24px;
+  font-style:normal;
+  font-weight:650;
+  height:22px !important;
+  justify-content:center;
+  line-height:1;
+  text-shadow:0 0 9px var(--today-glow);
+  width:25px !important;
+}
+.metric-check b { display:none; }
+.metric-progress {
+  align-items:center;
+  background:none;
+  border:0;
+  color:var(--today-accent-bright);
+  display:flex !important;
+  height:24px !important;
+  justify-content:center;
+  width:27px !important;
+}
+.metric-progress b,
+.metric-progress::after { display:none; }
+.metric-progress svg {
+  fill:none;
+  filter:drop-shadow(0 0 7px var(--today-glow));
+  height:26px;
+  stroke:currentColor;
+  stroke-linecap:round;
+  stroke-linejoin:round;
+  stroke-width:1.75;
+  width:26px;
+}
+
+.app-content {
+  touch-action:pan-y;
+  will-change:opacity,transform;
+}
+.app-content.tab-motion-forward { animation:asas-tab-forward .34s cubic-bezier(.2,.82,.2,1) both; }
+.app-content.tab-motion-backward { animation:asas-tab-backward .34s cubic-bezier(.2,.82,.2,1) both; }
+@keyframes asas-tab-forward {
+  from { opacity:.48;transform:translate3d(22px,0,0) scale(.992); }
+  to { opacity:1;transform:translate3d(0,0,0) scale(1); }
+}
+@keyframes asas-tab-backward {
+  from { opacity:.48;transform:translate3d(-22px,0,0) scale(.992); }
+  to { opacity:1;transform:translate3d(0,0,0) scale(1); }
+}
+
+.bottom-nav {
+  -webkit-backdrop-filter:blur(38px) saturate(1.7) brightness(1.04);
+  backdrop-filter:blur(38px) saturate(1.7) brightness(1.04);
+  background:
+    radial-gradient(ellipse at 18% -18%,rgba(255,255,255,.17),transparent 42%),
+    linear-gradient(180deg,color-mix(in srgb,var(--theme-glass),white 5%),color-mix(in srgb,var(--theme-glass),black 3%));
+  border:1px solid color-mix(in srgb,var(--theme-accent-border),white 22%);
+  border-radius:26px;
+  box-shadow:
+    0 20px 58px rgba(0,0,0,.5),
+    0 3px 12px rgba(0,0,0,.24),
+    inset 0 1px 0 rgba(255,255,255,.17),
+    inset 0 -1px 0 rgba(255,255,255,.025);
+  isolation:isolate;
+  min-height:70px;
+  overflow:hidden;
+  padding:7px;
+  touch-action:pan-y;
+}
+.bottom-nav::before {
+  background:
+    linear-gradient(108deg,rgba(255,255,255,.15),transparent 27%,transparent 72%,rgba(255,255,255,.055)),
+    radial-gradient(ellipse at 50% 0,rgba(255,255,255,.11),transparent 58%);
+  content:"";
+  inset:0;
+  pointer-events:none;
+  position:absolute;
+  z-index:2;
+}
+.bottom-nav .nav-glider {
+  -webkit-backdrop-filter:blur(20px) saturate(1.5);
+  backdrop-filter:blur(20px) saturate(1.5);
+  background:
+    radial-gradient(ellipse at 30% 0,rgba(255,255,255,.18),transparent 55%),
+    linear-gradient(180deg,color-mix(in srgb,var(--theme-accent-soft),white 8%),var(--theme-accent-soft));
+  border:1px solid color-mix(in srgb,var(--theme-accent-border),white 25%);
+  border-radius:20px;
+  bottom:7px;
+  box-shadow:
+    0 8px 24px color-mix(in srgb,var(--theme-accent-glow),transparent 62%),
+    inset 0 1px 0 rgba(255,255,255,.17),
+    inset 0 -1px 0 rgba(0,0,0,.16);
+  left:7px;
+  opacity:1;
+  pointer-events:none;
+  position:absolute;
+  top:7px;
+  transform:translate3d(calc(var(--nav-index) * 100%),0,0);
+  transition:transform .42s cubic-bezier(.2,.86,.2,1),opacity .22s ease;
+  width:calc((100% - 14px) / 3);
+  z-index:0;
+}
+.bottom-nav .nav-glider.hidden { opacity:0; }
+.bottom-nav button {
+  background:transparent !important;
+  border-radius:20px;
+  color:var(--faint);
+  min-height:56px;
+  position:relative;
+  transition:color .28s ease,transform .2s ease;
+  z-index:1;
+}
+.bottom-nav button:active { transform:scale(.94); }
+.bottom-nav button.active {
+  background:transparent !important;
+  color:var(--theme-accent-text);
+}
+.bottom-nav button.active svg {
+  filter:drop-shadow(0 0 7px var(--theme-accent-glow));
+}
+
+@media (prefers-reduced-motion:reduce) {
+  .app-content.tab-motion-forward,
+  .app-content.tab-motion-backward { animation:none; }
+  .bottom-nav .nav-glider { transition:none; }
+}
