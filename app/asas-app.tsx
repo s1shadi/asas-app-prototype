@@ -1804,8 +1804,8 @@ function CyclePerformanceBackdrop({ checks }: { checks: DailyCheck[] }) {
     <svg className="today-performance" viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" aria-hidden="true">
       <defs>
         <linearGradient id="today-chart-fill" x1="0" x2="0" y1="0" y2="1">
-          <stop offset="0" stopColor="#4d83ff" stopOpacity=".32" />
-          <stop offset="1" stopColor="#4d83ff" stopOpacity="0" />
+          <stop className="today-chart-fill-start" offset="0" />
+          <stop className="today-chart-fill-end" offset="1" />
         </linearGradient>
       </defs>
       <path className="today-chart-area" d={area} />
@@ -2020,7 +2020,7 @@ function TodayView({
         </div>
         <div className="today-metrics">
           <article>
-            <i className="metric-flame" aria-hidden="true" />
+            <i className="metric-flame" aria-hidden="true"><b /></i>
             <span>STREAK</span>
             <strong>{streaks.checkIn.current}</strong>
             <small>TAGE</small>
