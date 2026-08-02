@@ -41,6 +41,7 @@ type DailyCheck = {
   completed: number;
   score: number;
   submittedAt: string | null;
+  reflection?: string;
 };
 
 type Cycle = {
@@ -1281,10 +1282,11 @@ function DailyCheckFlow({
   focuses: Focus[];
   day: string;
   onClose: () => void;
-  onSubmit: (answers: boolean[]) => void;
+  onSubmit: (answers: boolean[], reflection: string) => void;
 }) {
   const [step, setStep] = useState(0);
   const [answers, setAnswers] = useState<boolean[]>([]);
+  const [reflection, setReflection] = useState("");
   const isSummary = step === focuses.length;
   const completed = answers.filter(Boolean).length;
   const score = scoreForCompleted(completed);
@@ -1343,6 +1345,7 @@ function DailyCheckFlow({
               <span>FOKUSSE</span>
             </div>
             <h2>{resultForScore(score)}</h2>
+            <p className="check-insight">{dailyNarrative(focuses, answers)}</p>
             <div className="summary-answers">
               {focuses.map((focusItem, index) => (
                 <button key={focusItem.id} onClick={() => setStep(index)}>
@@ -1353,10 +1356,20 @@ function DailyCheckFlow({
                 </button>
               ))}
             </div>
+            <label className="check-reflection">
+              <span>WAS WAR HEUTE ENTSCHEIDEND?</span>
+              <textarea
+                value={reflection}
+                maxLength={160}
+                placeholder="Ein Satz für deinen späteren Mirror …"
+                onChange={(event) => setReflection(event.target.value)}
+              />
+              <small>{reflection.length}/160</small>
+            </label>
             <p className="commitment-copy">
               Nach dem Speichern bleibt dieser Check unveränderlich.
             </p>
-            <button className="primary-button" onClick={() => onSubmit(answers)}>
+            <button className="primary-button" onClick={() => onSubmit(answers, reflection.trim())}>
               Antworten verbindlich speichern
             </button>
           </div>
@@ -1817,6 +1830,40 @@ function CyclePerformanceBackdrop({ checks }: { checks: DailyCheck[] }) {
   );
 }
 
+function dailyNarrative(focuses: Focus[], answers: boolean[]) {
+  const held = focuses.filter((_, index) => answers[index]).map((focus) => focus.name);
+  const open = focuses.filter((_, index) => !answers[index]).map((focus) => focus.name);
+  if (!open.length) {
+    return `Du hast ${formatGermanList(held)} gehalten. Alle drei Linien bleiben unter Spannung.`;
+  }
+  if (!held.length) {
+    return `Du hast heute keine Linie gehalten. ${formatGermanList(open)} brauchen morgen eine klare Entscheidung.`;
+  }
+  return `Du hast ${formatGermanList(held)} umgesetzt, aber ${formatGermanList(open)} vernachlässigt.`;
+}
+
+function rankForChecks(checks: DailyCheck[]) {
+  const submitted = checks.filter((check) => check.status === "submitted");
+  if (submitted.length < 3) return { label: "Unranked", next: "3 Checks für deine Einstufung", progress: submitted.length / 3 * 100 };
+  const average = checks.length
+    ? checks.reduce((sum, check) => sum + (check.status === "submitted" ? check.score : 0), 0) / checks.length
+    : 0;
+  if (average >= 88) return { label: "Apex", next: "Höchste Stufe gehalten", progress: 100 };
+  if (average >= 74) return { label: "Ascendant", next: `${Math.ceil(88 - average)} Punkte bis Apex`, progress: average / 88 * 100 };
+  if (average >= 58) return { label: "Disciplined", next: `${Math.ceil(74 - average)} Punkte bis Ascendant`, progress: average / 74 * 100 };
+  if (average >= 38) return { label: "Initiate", next: `${Math.ceil(58 - average)} Punkte bis Disciplined`, progress: average / 58 * 100 };
+  return { label: "Unranked", next: `${Math.ceil(38 - average)} Punkte bis Initiate`, progress: average / 38 * 100 };
+}
+
+function sevenDayTrend(checks: DailyCheck[]) {
+  const scores = checks.map((check) => check.status === "submitted" ? check.score : 0);
+  const latest = scores.slice(-7);
+  const previous = scores.slice(-14, -7);
+  if (!latest.length || !previous.length) return null;
+  const average = (values: number[]) => values.reduce((sum, value) => sum + value, 0) / values.length;
+  return Math.round(average(latest) - average(previous));
+}
+
 const APP_TOUR_STEPS: Array<{
   target: string;
   tab: AppTab;
@@ -1956,6 +2003,7 @@ function TodayView({
   onShare: () => void;
   canShare: boolean;
 }) {
+  const [openFocus, setOpenFocus] = useState<string | null>(null);
   const cycle = state.cycle!;
   const today = dateKeyLocal(now);
   const rawDay = cycleDayFor(cycle.startDay, today);
@@ -1977,6 +2025,7 @@ function TodayView({
   const cycleAverage = submittedScores.length
     ? Math.round(submittedScores.reduce((sum, score) => sum + score, 0) / submittedScores.length)
     : 0;
+  const rank = rankForChecks(state.checks);
 
   let buttonLabel = "Daily Check starten";
   let buttonDisabled = false;
@@ -2047,15 +2096,26 @@ function TodayView({
         </header>
         <div className="focus-system-list">
           {cycle.focuses.map((focus, index) => (
-            <article className={`focus-system-row ${focus.kind}`} key={focus.id}>
+            <button
+              className={`focus-system-row ${focus.kind} ${openFocus === focus.id ? "expanded" : ""}`}
+              key={focus.id}
+              aria-expanded={openFocus === focus.id}
+              onClick={() => setOpenFocus((current) => current === focus.id ? null : focus.id)}
+            >
               <div className="focus-system-index">0{index + 1}</div>
               <div>
                 <span>{FOCUS_DEFINITIONS[focus.kind].shortTitle}</span>
                 <h2>{focus.name}</h2>
                 <p>{focus.dailyCriterion}</p>
+                {openFocus === focus.id && (
+                  <div className="focus-quick-detail">
+                    <span><b>START</b>{focus.startPoint}</span>
+                    <span><b>TAG 30</b>{focus.goal}</span>
+                  </div>
+                )}
               </div>
-              <i aria-hidden="true" />
-            </article>
+              <i aria-hidden="true">{openFocus === focus.id ? "−" : "+"}</i>
+            </button>
           ))}
         </div>
       </section>
@@ -2068,8 +2128,8 @@ function TodayView({
         </article>
         <article>
           <span>RANG</span>
-          <strong>Unranked</strong>
-          <i aria-hidden="true">—</i>
+          <strong>{rank.label}</strong>
+          <i aria-hidden="true">↑</i>
         </article>
       </section>
 
@@ -2102,7 +2162,8 @@ function TodayView({
           <div>
             <span>HEUTIGES ERGEBNIS</span>
             <strong>{resultForScore(existing.score)}</strong>
-            <p>{existing.completed} von 3 Fokussen umgesetzt</p>
+            <p>{dailyNarrative(cycle.focuses, existing.answers)}</p>
+            {existing.reflection && <blockquote>„{existing.reflection}“</blockquote>}
           </div>
           <button onClick={onShare}>Als Story teilen</button>
         </section>
@@ -2177,6 +2238,8 @@ function ProgressView({ state, now }: { state: AppState; now: Date }) {
   const mirrorUnlocked = dateKeyLocal(now) > cycle.endDay;
   const strongestFocus = cycle.focuses[mirror.strongestFocus];
   const weakestFocus = cycle.focuses[mirror.weakestFocus];
+  const rank = rankForChecks(state.checks);
+  const trend = sevenDayTrend(state.checks);
   const selectedCheck = selectedDay ? checksByDay.get(selectedDay) : null;
   const selectedDayNumber = selectedDay
     ? Math.max(1, cycleDayFor(cycle.startDay, selectedDay))
@@ -2198,6 +2261,11 @@ function ProgressView({ state, now }: { state: AppState; now: Date }) {
         <article>
           <span>KONSTANZ</span>
           <strong>{mirror.consistencyPercent}%</strong>
+        </article>
+        <article className="trend-metric">
+          <span>7-TAGE-TREND</span>
+          <strong>{trend === null ? "—" : `${trend > 0 ? "+" : ""}${trend}%`}</strong>
+          <small>{trend === null ? "Nach 8 Tagen verfügbar" : trend >= 0 ? "Linie wird stärker" : "Linie unter Druck"}</small>
         </article>
       </section>
       <section className="calendar-card">
@@ -2260,10 +2328,11 @@ function ProgressView({ state, now }: { state: AppState; now: Date }) {
       <section className="rank-preview-card">
         <div>
           <span>RANG</span>
-          <strong>Noch ohne Einstufung</strong>
+          <strong>{rank.label}</strong>
         </div>
-        <i>—</i>
-        <p>Die Ranglogik wird erst aktiviert, wenn ihre Regeln festgelegt sind.</p>
+        <i>{rank.label === "Unranked" ? "—" : "↑"}</i>
+        <p>{rank.next}</p>
+        <div className="rank-progress"><i style={{ width: `${Math.min(100, rank.progress)}%` }} /></div>
       </section>
       {mirrorUnlocked ? (
         <section className="mirror-report">
@@ -2310,6 +2379,11 @@ function ProgressView({ state, now }: { state: AppState; now: Date }) {
             <span>Längster Check-Streak <strong>{formatDays(mirror.streaks.checkIn.longest)}</strong></span>
             <span>Längster Umsetzungs-Streak <strong>{formatDays(mirror.streaks.implementation.longest)}</strong></span>
             <span>Nicht abgegeben <strong>{formatDays(mirror.missedDays)}</strong></span>
+          </div>
+          <div className="mirror-next-move">
+            <span>NÄCHSTER ZYKLUS</span>
+            <strong>Schärfe „{weakestFocus?.name}“.</strong>
+            <p>Formuliere dafür ein kleineres, eindeutig prüfbares Tageskriterium und halte die beiden stabileren Linien unverändert.</p>
           </div>
         </section>
       ) : (
@@ -2735,7 +2809,7 @@ export default function AsasApp() {
     }));
   };
 
-  const submitCheck = (answers: boolean[]) => {
+  const submitCheck = (answers: boolean[], reflection: string) => {
     if (!state.cycle) return;
     const day = dateKeyLocal(now);
     const completed = answers.filter(Boolean).length;
@@ -2746,6 +2820,7 @@ export default function AsasApp() {
       completed,
       score: scoreForCompleted(completed),
       submittedAt: now.toISOString(),
+      reflection: reflection || undefined,
     };
     setState((current) => ({
       ...current,
@@ -2785,6 +2860,7 @@ export default function AsasApp() {
     Math.min(CYCLE_LENGTH, cycleDayFor(state.cycle.startDay, today)),
   );
   const streaks = calculateStreaks(visibleChecks);
+  const currentRank = rankForChecks(visibleChecks);
 
   return (
     <main className={`app-shell tab-${tab}`}>
@@ -2795,7 +2871,7 @@ export default function AsasApp() {
           <img className="header-wordmark" src="/asas-wordmark-white.png" alt="ASAS" />
         </button>
         <div className="app-header-actions">
-          <span className="rank-chip">Rang —</span>
+          <span className="rank-chip">{currentRank.label}</span>
           <button
             aria-label="Story Studio öffnen"
             className="story-trigger"
