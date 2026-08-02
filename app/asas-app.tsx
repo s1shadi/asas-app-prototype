@@ -1943,16 +1943,6 @@ function AppTour({
   );
 }
 
-function CycleCounter({ day, progress }: { day: number; progress: number }) {
-  return (
-    <div className="cycle-day-display" style={{ "--cycle-progress": `${progress}%` } as React.CSSProperties}>
-      <div className="cycle-day-number"><span>TAG</span><strong>{String(day).padStart(2, "0")}</strong></div>
-      <div className="cycle-day-track" aria-label={`${day} von 30 Tagen`}><i /></div>
-      <div className="cycle-day-caption"><span>ZYKLUS 01</span><strong>{day} / 30</strong></div>
-    </div>
-  );
-}
-
 function TodayView({
   state,
   now,
@@ -2016,30 +2006,33 @@ function TodayView({
       <section className="today-hero" data-tour="today-hero">
         <CyclePerformanceBackdrop checks={state.checks} />
         <header className="today-hero-header">
-          <span>ASAS / TODAY</span>
-          <time>{formatDay(today)}</time>
+          <span><i /> ZYKLUS 01</span>
+          <time>TAG {day} / 30</time>
         </header>
-        <div className="today-core">
-          <CycleCounter day={day} progress={progress} />
-          <div className="today-message">
-            <span>TAGESSTATUS</span>
-            <h1>{existing?.status === "submitted" ? resultForScore(existing.score) : "Linie halten."}</h1>
-            <p>Tag {day} · noch {formatDays(Math.max(0, CYCLE_LENGTH - day))}</p>
-          </div>
+        <div className="today-performance-value">
+          <span>PERFORMANCE</span>
+          <div><strong>{cycleAverage}</strong><em>%</em></div>
+          <p><i /> HEUTE · {existing?.status === "submitted" ? resultForScore(existing.score) : "Linie halten"}</p>
         </div>
-        <div className="today-chart-meta">
-          <span>ZYKLUSPERFORMANCE</span>
-          <strong>30T</strong>
-        </div>
-        <div className="streak-row">
-          <div>
-            <span className="streak-label"><i aria-hidden="true">♨</i> STREAK</span>
-            <strong>{streaks.checkIn.current}<small> Tage</small></strong>
-          </div>
-          <div>
-            <span>ZYKLUSQUOTE</span>
-            <strong>{cycleAverage}<small> %</small></strong>
-          </div>
+        <div className="today-metrics">
+          <article>
+            <i className="metric-flame" aria-hidden="true" />
+            <span>STREAK</span>
+            <strong>{streaks.checkIn.current}</strong>
+            <small>TAGE</small>
+          </article>
+          <article>
+            <i className="metric-check" aria-hidden="true">✓</i>
+            <span>CHECKS</span>
+            <strong>{existing?.status === "submitted" ? `${existing.completed}/3` : "—/3"}</strong>
+            <small>HEUTE</small>
+          </article>
+          <article>
+            <i className="metric-progress" aria-hidden="true" />
+            <span>FORTSCHRITT</span>
+            <strong>{Math.round(progress)}<b>%</b></strong>
+            <small>ZUM ZIEL</small>
+          </article>
         </div>
       </section>
 
@@ -2532,6 +2525,14 @@ function ProfileView({
         </article>
       </section>
 
+      <section className="settings-card tutorial-replay-card theme-settings-card">
+        <div>
+          <span>APP-DESIGN</span>
+          <strong>Farbe und Material wählen</strong>
+        </div>
+        <ThemeSwitcher />
+      </section>
+
       <section className="settings-card tutorial-replay-card">
         <div>
           <span>APP-TUTORIAL</span>
@@ -2782,7 +2783,7 @@ export default function AsasApp() {
   const streaks = calculateStreaks(visibleChecks);
 
   return (
-    <main className="app-shell">
+    <main className={`app-shell tab-${tab}`}>
       <header className="app-header">
         <button className="wordmark-button" onClick={() => setTab("today")}>
           {/* Static brand asset; intrinsic size is handled by the app header. */}
@@ -2791,7 +2792,6 @@ export default function AsasApp() {
         </button>
         <div className="app-header-actions">
           <span className="rank-chip">Rang —</span>
-          <ThemeSwitcher />
           <button
             aria-label="Story Studio öffnen"
             className="story-trigger"
