@@ -2106,13 +2106,13 @@ function TodayView({
             <small>TAGE</small>
           </article>
           <article>
-            <i className="metric-check" aria-hidden="true">✓</i>
+            <i className="metric-check" aria-hidden="true" />
             <span>CHECKS</span>
             <strong>{existing?.status === "submitted" ? `${existing.completed}/3` : "—/3"}</strong>
             <small>HEUTE</small>
           </article>
           <article>
-            <i className="metric-progress" aria-hidden="true" />
+            <i className="metric-progress" aria-hidden="true"><b /><b /><b /></i>
             <span>FORTSCHRITT</span>
             <strong>{Math.round(progress)}<b>%</b></strong>
             <small>ZUM ZIEL</small>
