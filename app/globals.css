@@ -7194,9 +7194,21 @@ html[data-asas-theme="chrome"] .metric-flame b { background:rgba(12,15,19,.78); 
 .check-reflection small { bottom:8px;color:var(--faint);font-size:7px;position:absolute;right:10px; }
 .today-result-card blockquote { border-left:1px solid var(--blue);color:#8e9bb1;font-size:10px;line-height:1.5;margin:10px 0 0;padding-left:10px; }
 
-.metric-grid .trend-metric { border-left:0;border-top:1px solid var(--line);display:grid;grid-column:1/-1;grid-template-columns:1fr auto;gap:4px;margin-top:4px;padding:14px 0 0; }
+.metric-grid .trend-metric {
+  align-items:center;
+  border-left:0;
+  border-top:1px solid var(--line);
+  box-sizing:border-box;
+  display:grid;
+  grid-column:1/-1;
+  grid-template-columns:minmax(0,1fr) auto;
+  gap:5px 18px;
+  margin-top:4px;
+  min-height:104px;
+  padding:18px 20px !important;
+}
 .trend-metric strong { grid-column:2;grid-row:1/3; }
-.trend-metric small { color:var(--faint);font-size:8px; }
+.trend-metric small { color:var(--faint);font-size:8px;line-height:1.35; }
 .rank-preview-card .rank-progress { background:rgba(129,151,199,.1);border-radius:99px;display:block;grid-column:1/-1;height:3px;margin-top:8px;overflow:hidden; }
 .rank-preview-card .rank-progress>i { background:linear-gradient(90deg,var(--blue),var(--blue-bright));border-radius:inherit;box-shadow:0 0 9px color-mix(in srgb,var(--blue),transparent 42%);display:block;height:100%; }
 .mirror-next-move { border-top:1px solid var(--line);display:grid;gap:7px;margin-top:22px;padding-top:18px; }
