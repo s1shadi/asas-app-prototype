@@ -598,6 +598,7 @@ type PrimaryTab = "today" | "cycle" | "progress";
 type AppTab = PrimaryTab | "profile";
 
 type AppIconName = PrimaryTab | "profile";
+type ThemeName = "blue" | "bronze" | "chrome";
 
 function AppIcon({ name }: { name: AppIconName }) {
   if (name === "today") {
@@ -635,6 +636,55 @@ function AppIcon({ name }: { name: AppIconName }) {
       <circle cx="12" cy="8.25" r="3.25" />
       <path d="M5.5 19c.8-3.1 3.1-4.8 6.5-4.8s5.7 1.7 6.5 4.8" />
     </svg>
+  );
+}
+
+const APP_THEMES: Array<{ id: ThemeName; label: string; meta: string }> = [
+  { id: "blue", label: "Cobalt Blue", meta: "Tiefblau · klar · fokussiert" },
+  { id: "bronze", label: "Bronze Brown", meta: "Warm · massiv · erwachsen" },
+  { id: "chrome", label: "White Chrome", meta: "Silber · clean · futuristisch" },
+];
+
+function ThemeSwitcher() {
+  const [theme, setTheme] = useState<ThemeName>(() => {
+    if (typeof window === "undefined") return "blue";
+    const stored = window.localStorage.getItem("asas-theme");
+    return stored === "bronze" || stored === "chrome" ? stored : "blue";
+  });
+  const [open, setOpen] = useState(false);
+
+  useEffect(() => {
+    document.documentElement.dataset.asasTheme = theme;
+    window.localStorage.setItem("asas-theme", theme);
+  }, [theme]);
+
+  const selectTheme = (next: ThemeName) => {
+    setTheme(next);
+    setOpen(false);
+  };
+
+  return (
+    <>
+      <button className={`theme-trigger ${theme}`} aria-label="App-Design ändern" onClick={() => setOpen(true)}>
+        <i /><i /><i />
+      </button>
+      {open && (
+        <div className="theme-layer" role="dialog" aria-modal="true" aria-label="ASAS Design auswählen" onClick={() => setOpen(false)}>
+          <section className="theme-sheet" onClick={(event) => event.stopPropagation()}>
+            <header><div><span>APP DESIGN</span><h2>Wähle deinen Look.</h2></div><button onClick={() => setOpen(false)}>×</button></header>
+            <div className="theme-options">
+              {APP_THEMES.map((option) => (
+                <button className={`${option.id} ${theme === option.id ? "active" : ""}`} key={option.id} onClick={() => selectTheme(option.id)}>
+                  <i className="theme-preview"><b /><b /><b /></i>
+                  <span><strong>{option.label}</strong><small>{option.meta}</small></span>
+                  <em>{theme === option.id ? "✓" : "›"}</em>
+                </button>
+              ))}
+            </div>
+          </section>
+        </div>
+      )}
+    </>
   );
 }
 
@@ -2741,6 +2791,7 @@ export default function AsasApp() {
         </button>
         <div className="app-header-actions">
           <span className="rank-chip">Rang —</span>
+          <ThemeSwitcher />
           <button
             aria-label="Story Studio öffnen"
             className="story-trigger"
