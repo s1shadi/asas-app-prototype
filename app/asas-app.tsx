@@ -1821,10 +1821,22 @@ function CyclePerformanceBackdrop({ checks }: { checks: DailyCheck[] }) {
       anchor,
     ];
   });
-  const line = points.reduce((path, point, index) => {
-    if (index === 0) return `M${point.x},${point.y}`;
-    return `${path} L${point.x},${point.y}`;
-  }, "");
+  const firstPoint = points[0];
+  const lastPoint = points.at(-1)!;
+  const line = points.slice(1, -1).reduce((path, point, index) => {
+    const previous = points[index];
+    const next = points[index + 2];
+    const cornerRadius = .2;
+    const before = {
+      x: point.x + (previous.x - point.x) * cornerRadius,
+      y: point.y + (previous.y - point.y) * cornerRadius,
+    };
+    const after = {
+      x: point.x + (next.x - point.x) * cornerRadius,
+      y: point.y + (next.y - point.y) * cornerRadius,
+    };
+    return `${path} L${before.x},${before.y} Q${point.x},${point.y} ${after.x},${after.y}`;
+  }, `M${firstPoint.x},${firstPoint.y}`) + ` L${lastPoint.x},${lastPoint.y}`;
   const area = `${line} L${width},${height} L0,${height} Z`;
   const latest = anchors.at(-1)!;
   return (
