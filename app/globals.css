@@ -7086,7 +7086,7 @@ html[data-asas-theme="chrome"] .trajectory-line { stroke:#edf1f6; } html[data-as
   -webkit-mask-image:linear-gradient(90deg,transparent 0,#000 8%,#000 92%,transparent 100%);
   mask-image:linear-gradient(90deg,transparent 0,#000 8%,#000 92%,transparent 100%);
 }
-.tab-today .today-chart-line { filter:drop-shadow(0 0 8px var(--today-glow));stroke:var(--today-accent);stroke-linejoin:round;stroke-width:2.15; }
+.tab-today .today-chart-line { filter:drop-shadow(0 0 8px var(--today-glow));stroke:var(--today-accent);stroke-linecap:round;stroke-linejoin:round;stroke-width:2.15; }
 .tab-today .today-chart-grid { stroke:color-mix(in srgb,var(--today-accent),transparent 91%);stroke-dasharray:1 5; }
 .tab-today .today-chart-halo { fill:var(--today-fill);stroke:var(--today-accent-bright); }
 .tab-today .today-chart-dot { fill:var(--today-accent-bright);filter:drop-shadow(0 0 6px var(--today-accent)); }

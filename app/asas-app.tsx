@@ -1798,19 +1798,35 @@ function CyclePerformanceBackdrop({ checks }: { checks: DailyCheck[] }) {
     .filter((check) => check.status === "submitted")
     .slice(-14)
     .map((check) => check.score);
-  const display = values.length ? values : [35, 75, 35, 75, 100, 75, 100];
+  const display = values.length > 1
+    ? values
+    : values.length === 1
+      ? [values[0], values[0]]
+      : [58, 67, 61, 74, 70, 82, 78, 88];
   const width = 380;
   const height = 170;
-  const points = display.map((value, index) => ({
+  const anchors = display.map((value, index) => ({
     x: (index / Math.max(1, display.length - 1)) * width,
-    y: height - 18 - (value / 100) * 122,
+    y: 126 - (value / 100) * 54,
   }));
+  const points = anchors.flatMap((anchor, index) => {
+    if (index === 0) return [anchor];
+    const previous = anchors[index - 1];
+    const dx = anchor.x - previous.x;
+    const dy = anchor.y - previous.y;
+    const microMove = index % 2 === 0 ? 3.2 : -3.2;
+    return [
+      { x: previous.x + dx * .32, y: previous.y + dy * .32 + microMove },
+      { x: previous.x + dx * .68, y: previous.y + dy * .68 - microMove * .55 },
+      anchor,
+    ];
+  });
   const line = points.reduce((path, point, index) => {
     if (index === 0) return `M${point.x},${point.y}`;
     return `${path} L${point.x},${point.y}`;
   }, "");
   const area = `${line} L${width},${height} L0,${height} Z`;
-  const latest = points.at(-1)!;
+  const latest = anchors.at(-1)!;
   return (
     <svg className="today-performance" viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" aria-hidden="true">
       <defs>
