@@ -2007,7 +2007,11 @@ function TodayView({
         <CyclePerformanceBackdrop checks={state.checks} />
         <header className="today-hero-header">
           <span><i /> ZYKLUS 01</span>
-          <time>TAG {day} / 30</time>
+          <time aria-label={`Zyklustag ${day} von 30`}>
+            <span>ZYKLUSTAG</span>
+            <b>{String(day).padStart(2, "0")}</b>
+            <small>/ 30</small>
+          </time>
         </header>
         <div className="today-performance-value">
           <span>PERFORMANCE</span>

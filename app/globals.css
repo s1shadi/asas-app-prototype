@@ -7045,12 +7045,25 @@ html[data-asas-theme="chrome"] .trajectory-line { stroke:#edf1f6; } html[data-as
   border-top:0;
   border-radius:0 0 29px 29px;
   box-shadow:inset 0 -1px 0 rgba(255,255,255,.035),0 26px 64px rgba(0,0,0,.3);
-  min-height:570px;
+  min-height:590px;
   padding:25px 20px 18px;
 }
-.tab-today .today-hero-header span { align-items:center;display:flex;gap:10px; }
-.tab-today .today-hero-header span i { background:#477df0;border-radius:50%;box-shadow:0 0 8px rgba(71,125,240,.4);height:7px;width:7px; }
-.tab-today .today-hero-header time { color:#929db2;font-weight:650;letter-spacing:.16em; }
+.tab-today .today-hero-header { align-items:flex-start; }
+.tab-today .today-hero-header>span { align-items:center;display:flex;gap:10px;padding-top:9px; }
+.tab-today .today-hero-header>span i { background:#477df0;border-radius:50%;box-shadow:0 0 8px rgba(71,125,240,.4);height:7px;width:7px; }
+.tab-today .today-hero-header time {
+  align-items:baseline;
+  color:#e7edf8;
+  display:grid;
+  grid-template-columns:auto auto;
+  justify-content:end;
+  letter-spacing:0;
+  line-height:1;
+  text-align:right;
+}
+.tab-today .today-hero-header time span { color:#707d93;font-size:7px;font-weight:750;grid-column:1/-1;letter-spacing:.2em;margin-bottom:5px; }
+.tab-today .today-hero-header time b { font-size:25px;font-weight:570;letter-spacing:-.06em; }
+.tab-today .today-hero-header time small { color:#8e99ad;font-size:10px;font-weight:650;letter-spacing:.05em;margin-left:5px; }
 .today-performance-value { display:grid;margin-top:37px;position:relative;z-index:3; }
 .today-performance-value>span { color:#9ba6ba;font-size:10px;font-weight:700;letter-spacing:.25em; }
 .today-performance-value>div { align-items:baseline;display:flex;margin-top:8px; }
@@ -7060,10 +7073,10 @@ html[data-asas-theme="chrome"] .trajectory-line { stroke:#edf1f6; } html[data-as
 .today-performance-value p i { background:#477df0;border-radius:50%;box-shadow:0 0 8px rgba(71,125,240,.4);height:7px;width:7px; }
 .tab-today .today-performance {
   bottom:auto;
-  height:205px;
+  height:150px;
   left:5px;
   right:5px;
-  top:260px;
+  top:268px;
   width:auto;
   -webkit-mask-image:linear-gradient(90deg,transparent 0,#000 8%,#000 92%,transparent 100%);
   mask-image:linear-gradient(90deg,transparent 0,#000 8%,#000 92%,transparent 100%);
