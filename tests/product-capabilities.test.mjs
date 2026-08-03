@@ -27,6 +27,16 @@ test("allows username changes only after 28 days", async () => {
   assert.match(migration, /ADD `username_changed_at` text/);
 });
 
+test("keeps the active cycle check time editable between 20:00 and 23:00", async () => {
+  const source = await readFile(new URL("../app/asas-app.tsx", import.meta.url), "utf8");
+
+  assert.match(source, /aria-label="Daily Check Uhrzeit"/);
+  assert.match(source, /min="20:00"/);
+  assert.match(source, /max="23:00"/);
+  assert.match(source, /cycle: \{ \.\.\.current\.cycle, checkTime \}/);
+  assert.match(source, /draft: \{ \.\.\.current\.draft, checkTime \}/);
+});
+
 test("keeps Story Studio discoverable and accepts images and videos", async () => {
   const source = await readFile(new URL("../app/asas-app.tsx", import.meta.url), "utf8");
   const studio = await readFile(new URL("../app/story-studio.tsx", import.meta.url), "utf8");

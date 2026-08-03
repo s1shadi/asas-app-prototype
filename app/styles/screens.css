@@ -1534,12 +1534,13 @@
   background: var(--asas-surface-1);
 }
 
-.profile-control-grid article {
+.profile-control-grid article,
+.check-time-control {
   display: grid;
   padding: 15px 16px;
 }
 
-.profile-control-grid article + article {
+.profile-control-grid > * + * {
   border-left: 1px solid var(--asas-border);
 }
 
@@ -1551,6 +1552,23 @@
 
 .profile-control-grid strong {
   font-size: 20px;
+}
+
+.check-time-control input {
+  width: auto;
+  min-height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--asas-text);
+  font-size: 20px;
+  font-weight: 650;
+}
+
+.check-time-control input::-webkit-calendar-picker-indicator {
+  opacity: 0.5;
+  filter: invert(1);
 }
 
 .settings-card,

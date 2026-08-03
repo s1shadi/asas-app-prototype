@@ -1717,6 +1717,14 @@ function ProfileView({
       ...current,
       demo: { enabled: true, nowIso: iso },
     }));
+  const updateCheckTime = (checkTime: string) => {
+    if (checkTime < "20:00" || checkTime > "23:00") return;
+    update((current) => current.cycle ? ({
+      ...current,
+      cycle: { ...current.cycle, checkTime },
+      draft: { ...current.draft, checkTime },
+    }) : current);
+  };
   const demoDay = state.demo.enabled ? dateKeyLocal(new Date(state.demo.nowIso)) : cycle.startDay;
 
   return (
@@ -1809,11 +1817,19 @@ function ProfileView({
       </section>
 
       <section className="profile-control-grid">
-        <article>
-          <span>CHECK</span>
-          <strong>{cycle.checkTime}</strong>
+        <label className="check-time-control">
+          <span>DAILY CHECK</span>
+          <input
+            aria-label="Daily Check Uhrzeit"
+            type="time"
+            min="20:00"
+            max="23:00"
+            step="300"
+            value={cycle.checkTime}
+            onChange={(event) => updateCheckTime(event.target.value)}
+          />
           <small>bis 00:00</small>
-        </article>
+        </label>
         <article>
           <span>ZYKLUS</span>
           <strong>30</strong>
