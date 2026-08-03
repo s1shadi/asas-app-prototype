@@ -31,14 +31,64 @@ test("keeps Story Studio discoverable and accepts images and videos", async () =
   const source = await readFile(new URL("../app/asas-app.tsx", import.meta.url), "utf8");
   const studio = await readFile(new URL("../app/story-studio.tsx", import.meta.url), "utf8");
 
-  assert.match(source, /data-tour="story-studio"/);
+  assert.match(source, /Share Studio/);
   assert.match(studio, /accept="image\/\*,video\/\*"/);
   assert.match(studio, /Story-Video erstellen/);
+  assert.match(studio, /Overlay als PNG speichern/);
+  assert.match(studio, /asas-overlay-tag-/);
+  assert.match(studio, /context\.clearRect\(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT\)/);
   assert.match(studio, /story-overlay-editor/);
   assert.match(studio, /trajectory/);
   assert.match(studio, /rhythm/);
   assert.match(studio, /\/asas-wordmark-white\.png/);
-  assert.match(source, /APP_TOUR_STEPS/);
+  assert.doesNotMatch(source, /APP_TOUR_STEPS|<AppTour|OnboardingV2/);
+});
+
+test("uses the seven-phase onboarding without simulated app data", async () => {
+  const source = await readFile(new URL("../app/asas-app.tsx", import.meta.url), "utf8");
+  const styles = await readFile(new URL("../app/onboarding.css", import.meta.url), "utf8");
+  const globals = await readFile(new URL("../app/globals.css", import.meta.url), "utf8");
+
+  assert.match(source, /Sieh jeden Abend ehrlich, ob du wirklich vorankommst/);
+  assert.match(source, /So funktioniert ASAS/);
+  assert.match(source, /Beginne nichts Neues\. Führe konsequent weiter/);
+  assert.match(source, /phase=\{6\}/);
+  assert.match(source, /Noch keine Auswertung/);
+  assert.match(source, /Dein erster Datenpunkt entsteht heute Abend/);
+  assert.doesNotMatch(source, /\[58, 67, 61, 74, 70, 82, 78, 88\]/);
+  assert.doesNotMatch(source, /preview\s*=/);
+  assert.match(styles, /\.ob-shell/);
+  assert.doesNotMatch(globals, /\.onboarding-shell|\.tutorial-app|\.app-tour|\.native-welcome/);
+});
+
+test("uses one neutral premium design system without legacy themes or effects", async () => {
+  const source = await readFile(new URL("../app/asas-app.tsx", import.meta.url), "utf8");
+  const story = await readFile(new URL("../app/story-studio.tsx", import.meta.url), "utf8");
+  const globals = await readFile(new URL("../app/globals.css", import.meta.url), "utf8");
+  const styleFiles = await Promise.all([
+    "tokens.css",
+    "base.css",
+    "components.css",
+    "screens.css",
+    "story.css",
+  ].map((name) => readFile(new URL(`../app/styles/${name}`, import.meta.url), "utf8")));
+  const styles = styleFiles.join("\n");
+
+  assert.match(styles, /--asas-bg:\s*#08090b/);
+  assert.match(styles, /--asas-accent:\s*#3f70f7/);
+  assert.match(globals, /@import "\.\/styles\/tokens\.css"/);
+  assert.doesNotMatch(source, /ThemeSwitcher|APP_THEMES|data\.asasTheme|nav-glider|Unranked/);
+  assert.doesNotMatch(story, /createLinearGradient|shadowBlur|shadowColor/);
+  assert.doesNotMatch(styles, /(?:linear|radial|conic)-gradient|text-shadow|drop-shadow|!important/);
+  assert.doesNotMatch(styles, /data-asas-theme|theme-trigger|nav-glider|story-stage-shade/);
+});
+
+test("requests notification permission only from explicit controls", async () => {
+  const source = await readFile(new URL("../app/asas-app.tsx", import.meta.url), "utf8");
+
+  assert.match(source, /Erinnerung aktivieren/);
+  assert.match(source, /onClick=\{requestNotifications\}/);
+  assert.equal(source.match(/Notification\.requestPermission\(\)/g)?.length, 2);
 });
 
 test("keeps private profile data out of the offline cache", async () => {

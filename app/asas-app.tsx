@@ -14,6 +14,7 @@ import {
   scoreForCompleted,
 } from "./lib/asas-logic.mjs";
 import { clearState, loadState, saveState } from "./lib/storage";
+import { migrateAppState } from "./lib/onboarding-migration.mjs";
 import { StoryStudio } from "./story-studio";
 
 type FocusKind = "main" | "stability" | "discipline";
@@ -56,9 +57,18 @@ type Cycle = {
 
 type Draft = {
   focuses: Focus[];
+  focusSteps: number[];
   checkTime: string;
   startChoice: "today" | "tomorrow";
   notificationPermission: NotificationPermission | "unsupported";
+};
+
+type ContextHelpState = {
+  cycleStarted: boolean;
+  dailyCheck: boolean;
+  progress: boolean;
+  story: boolean;
+  mirror: boolean;
 };
 
 type UserProfile = {
@@ -71,14 +81,14 @@ type UserProfile = {
 };
 
 type AppState = {
-  version: 2;
+  version: 3;
   status: "onboarding" | "active";
   onboardingStep: number;
   draft: Draft;
   cycle: Cycle | null;
   checks: DailyCheck[];
   profile: UserProfile;
-  appTourCompleted: boolean;
+  help: ContextHelpState;
   demo: { enabled: boolean; nowIso: string };
 };
 
@@ -103,11 +113,12 @@ const focusTemplate = (kind: FocusKind): Focus => ({
 });
 
 const createInitialState = (): AppState => ({
-  version: 2,
+  version: 3,
   status: "onboarding",
   onboardingStep: 0,
   draft: {
     focuses: FOCUS_KINDS.map(focusTemplate),
+    focusSteps: [0, 0, 0],
     checkTime: "21:00",
     startChoice: "today",
     notificationPermission: "default",
@@ -115,7 +126,13 @@ const createInitialState = (): AppState => ({
   cycle: null,
   checks: [],
   profile: { ...EMPTY_PROFILE },
-  appTourCompleted: false,
+  help: {
+    cycleStarted: false,
+    dailyCheck: false,
+    progress: false,
+    story: false,
+    mirror: false,
+  },
   demo: { enabled: false, nowIso: new Date().toISOString() },
 });
 
@@ -246,362 +263,10 @@ const createLocalId = () => {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
 };
 
-// Kept temporarily for stored V1 flow reference while V2 test data is migrated.
-// eslint-disable-next-line @typescript-eslint/no-unused-vars
-function Onboarding({
-  state,
-  update,
-  onStart,
-}: {
-  state: AppState;
-  update: (recipe: (current: AppState) => AppState) => void;
-  onStart: () => void;
-}) {
-  const step = state.onboardingStep;
-  const setStep = (next: number) =>
-    update((current) => ({ ...current, onboardingStep: next }));
-
-  const updateFocus = (index: number, field: keyof Focus, value: string) =>
-    update((current) => {
-      const focuses = current.draft.focuses.map((focus, focusIndex) =>
-        focusIndex === index ? { ...focus, [field]: value } : focus,
-      );
-      return { ...current, draft: { ...current.draft, focuses } };
-    });
-
-  const focusIndex = step >= 3 && step <= 5 ? step - 3 : -1;
-  const focus = focusIndex >= 0 ? state.draft.focuses[focusIndex] : null;
-  const focusReady =
-    focus &&
-    [focus.name, focus.startPoint, focus.goal, focus.dailyCriterion].every(
-      (value) => value.trim().length >= 3,
-    );
-
-  if (step === 0) {
-    return (
-      <OnboardingFrame eyebrow="ASAS APP LAB" progress={1}>
-        <div className="hero-mark" aria-hidden="true">
-          <span>30</span>
-          <small>TAGE</small>
-        </div>
-        <h1>Fortschritt bekommt eine klare Form.</h1>
-        <p className="lead">
-          Drei Fokusse. Jeden Abend eine ehrliche Auswertung. Nach 30 Tagen siehst
-          du, was wirklich entstanden ist.
-        </p>
-        <button className="primary-button" onClick={() => setStep(1)}>
-          Zyklus einrichten
-        </button>
-      </OnboardingFrame>
-    );
-  }
-
-  if (step === 1) {
-    return (
-      <OnboardingFrame eyebrow="DEIN SYSTEM" progress={2} onBack={() => setStep(0)}>
-        <h1>Ein Ablauf, der jeden Tag gleich klar bleibt.</h1>
-        <div className="system-steps">
-          {[
-            ["01", "Verstehen", "Lies den Rahmenimpuls und lege die Richtung fest."],
-            ["02", "Festlegen", "Definiere drei messbare Fokusse für 30 Tage."],
-            ["03", "Umsetzen", "Erfülle täglich deine eindeutigen Kriterien."],
-            ["04", "Auswerten", "Halte am Abend fest, was wirklich passiert ist."],
-          ].map(([number, title, copy]) => (
-            <article className="system-step" key={number}>
-              <span>{number}</span>
-              <div>
-                <h2>{title}</h2>
-                <p>{copy}</p>
-              </div>
-            </article>
-          ))}
-        </div>
-        <button className="primary-button" onClick={() => setStep(2)}>
-          So funktioniert ASAS
-        </button>
-      </OnboardingFrame>
-    );
-  }
-
-  if (step === 2) {
-    return (
-      <OnboardingFrame eyebrow="RAHMENIMPULS" progress={3} onBack={() => setStep(1)}>
-        <h1>Dein Rahmen für die nächsten 30 Tage.</h1>
-        <blockquote>{FRAME_IMPULSE.summary}</blockquote>
-        <div className="quiet-note">
-          <span>Wichtig</span>
-          <p>
-            Deine Fokusse werden nach dem Start gesperrt. Formuliere sie deshalb
-            so, dass du sie jeden Abend eindeutig beantworten kannst.
-          </p>
-        </div>
-        <button className="primary-button" onClick={() => setStep(3)}>
-          Gelesen und verstanden
-        </button>
-      </OnboardingFrame>
-    );
-  }
-
-  if (focus && focusIndex >= 0) {
-    return (
-      <OnboardingFrame
-        eyebrow={`FOKUS ${focusIndex + 1} VON 3`}
-        progress={4 + focusIndex}
-        onBack={() => setStep(step - 1)}
-      >
-        <h1>Definiere deinen Fokus eindeutig.</h1>
-        <div className="form-stack">
-          <TextField
-            label="Fokus"
-            placeholder="Woran arbeitest du?"
-            value={focus.name}
-            onChange={(value) => updateFocus(focusIndex, "name", value)}
-            maxLength={42}
-          />
-          <TextArea
-            label="Startpunkt"
-            placeholder="Wo stehst du heute?"
-            value={focus.startPoint}
-            onChange={(value) => updateFocus(focusIndex, "startPoint", value)}
-          />
-          <TextArea
-            label="Ziel an Tag 30"
-            placeholder="Was soll messbar erreicht sein?"
-            value={focus.goal}
-            onChange={(value) => updateFocus(focusIndex, "goal", value)}
-          />
-          <TextArea
-            label="Tägliches Kriterium"
-            placeholder="Der Fokus zählt heute als umgesetzt, wenn ich …"
-            value={focus.dailyCriterion}
-            onChange={(value) => updateFocus(focusIndex, "dailyCriterion", value)}
-          />
-          <p className="field-guidance">
-            Formuliere es so klar, dass du am Abend nur mit Ja oder Nein antworten
-            musst.
-          </p>
-        </div>
-        <button
-          className="primary-button"
-          disabled={!focusReady}
-          onClick={() => setStep(step + 1)}
-        >
-          Fokus übernehmen
-        </button>
-      </OnboardingFrame>
-    );
-  }
-
-  if (step === 6) {
-    return (
-      <OnboardingFrame eyebrow="PRÜFUNG" progress={7} onBack={() => setStep(5)}>
-        <h1>Das sind deine drei Linien.</h1>
-        <p className="lead compact">
-          Prüfe sie jetzt. Nach dem Zyklusstart werden sie verbindlich.
-        </p>
-        <div className="review-list">
-          {state.draft.focuses.map((item, index) => (
-            <article className="review-card" key={item.id}>
-              <span>0{index + 1}</span>
-              <div>
-                <h2>{item.name}</h2>
-                <p>{item.dailyCriterion}</p>
-              </div>
-            </article>
-          ))}
-        </div>
-        <button className="primary-button" onClick={() => setStep(7)}>
-          Fokusse verbindlich festlegen
-        </button>
-      </OnboardingFrame>
-    );
-  }
-
-  if (step === 7) {
-    return (
-      <OnboardingFrame eyebrow="DAILY CHECK" progress={8} onBack={() => setStep(6)}>
-        <h1>Wann ist dein Tag abgeschlossen?</h1>
-        <p className="lead compact">
-          Wähle deine feste Check-Zeit zwischen 20:00 und 23:00 Uhr. Die Abgabe
-          endet immer um 00:00 Uhr.
-        </p>
-        <label className="time-picker">
-          <span>DEINE CHECK-ZEIT</span>
-          <input
-            type="time"
-            min="20:00"
-            max="23:00"
-            step="900"
-            value={state.draft.checkTime}
-            onChange={(event) => {
-              const value = event.target.value;
-              if (value >= "20:00" && value <= "23:00") {
-                update((current) => ({
-                  ...current,
-                  draft: { ...current.draft, checkTime: value },
-                }));
-              }
-            }}
-          />
-        </label>
-        <div className="deadline-line">
-          <span>Öffnung</span>
-          <strong>{state.draft.checkTime} Uhr</strong>
-          <i />
-          <span>Frist</span>
-          <strong>00:00 Uhr</strong>
-        </div>
-        <button className="primary-button" onClick={() => setStep(8)}>
-          Zeit festlegen
-        </button>
-      </OnboardingFrame>
-    );
-  }
-
-  if (step === 8) {
-    const requestNotifications = async () => {
-      if (!("Notification" in window)) {
-        update((current) => ({
-          ...current,
-          draft: { ...current.draft, notificationPermission: "unsupported" },
-        }));
-        return;
-      }
-      const permission = await Notification.requestPermission();
-      update((current) => ({
-        ...current,
-        draft: { ...current.draft, notificationPermission: permission },
-      }));
-    };
-
-    return (
-      <OnboardingFrame eyebrow="ERINNERUNG" progress={9} onBack={() => setStep(7)}>
-        <div className="notification-visual" aria-hidden="true">
-          <span>ASAS</span>
-          <strong>Dein Daily Check ist bereit.</strong>
-          <small>Jetzt auswerten · bis 00:00 Uhr</small>
-        </div>
-        <h1>Dein Tag soll nicht unbemerkt enden.</h1>
-        <p className="lead compact">
-          Der Prototyp zeigt Erinnerungen zuverlässig, solange die App geöffnet
-          ist. Hintergrund-Push folgt erst in der geschlossenen Alpha.
-        </p>
-        {state.draft.notificationPermission === "granted" ? (
-          <div className="success-line">Benachrichtigungen sind aktiviert.</div>
-        ) : (
-          <button className="primary-button" onClick={requestNotifications}>
-            Benachrichtigungen aktivieren
-          </button>
-        )}
-        <button className="text-button" onClick={() => setStep(9)}>
-          {state.draft.notificationPermission === "granted"
-            ? "Weiter"
-            : "Vorerst ohne Benachrichtigungen"}
-        </button>
-      </OnboardingFrame>
-    );
-  }
-
-  const now = new Date();
-  const today = dateKeyLocal(now);
-  const checkAlreadyPassed =
-    currentMinutes(now) >=
-    Number(state.draft.checkTime.slice(0, 2)) * 60 +
-      Number(state.draft.checkTime.slice(3));
-  const effectiveStartChoice = checkAlreadyPassed
-    ? "tomorrow"
-    : state.draft.startChoice;
-  const selectedStart =
-    effectiveStartChoice === "today" ? today : addDays(today, 1);
-
-  return (
-    <OnboardingFrame eyebrow="ZYKLUSSTART" progress={10} onBack={() => setStep(8)}>
-      <h1>Wann beginnt dein erster Zyklus?</h1>
-      <div className="choice-grid">
-        <button
-          className={effectiveStartChoice === "today" ? "choice active" : "choice"}
-          disabled={checkAlreadyPassed}
-          onClick={() =>
-            update((current) => ({
-              ...current,
-              draft: { ...current.draft, startChoice: "today" },
-            }))
-          }
-        >
-          <span>Heute</span>
-          <strong>{formatDay(today)}</strong>
-        </button>
-        <button
-          className={effectiveStartChoice === "tomorrow" ? "choice active" : "choice"}
-          onClick={() =>
-            update((current) => ({
-              ...current,
-              draft: { ...current.draft, startChoice: "tomorrow" },
-            }))
-          }
-        >
-          <span>Morgen</span>
-          <strong>{formatDay(addDays(today, 1))}</strong>
-        </button>
-      </div>
-      {checkAlreadyPassed && (
-        <p className="inline-alert">
-          Deine Check-Zeit ist heute bereits vorbei. Der vollständige Zyklus
-          beginnt deshalb morgen.
-        </p>
-      )}
-      <div className="cycle-preview">
-        <span>DEIN ZEITRAUM</span>
-        <strong>
-          {formatDay(selectedStart)} — {formatDay(addDays(selectedStart, 29))}
-        </strong>
-      </div>
-      <button className="primary-button" onClick={onStart}>
-        30-Tage-Zyklus starten
-      </button>
-    </OnboardingFrame>
-  );
-}
-
-function OnboardingFrame({
-  eyebrow,
-  progress,
-  onBack,
-  children,
-}: {
-  eyebrow: string;
-  progress: number;
-  onBack?: () => void;
-  children: React.ReactNode;
-}) {
-  return (
-    <main className="onboarding-shell">
-      <header className="onboarding-header">
-        {onBack ? (
-          <button className="back-button" onClick={onBack} aria-label="Zurück">
-            ←
-          </button>
-        ) : (
-          <span className="wordmark">ASAS</span>
-        )}
-        <span className="demo-badge">DEMO</span>
-      </header>
-      <div className="step-track" aria-label={`Schritt ${progress} von 10`}>
-        <i style={{ width: `${progress * 10}%` }} />
-      </div>
-      <section className="onboarding-content">
-        <p className="eyebrow">{eyebrow}</p>
-        {children}
-      </section>
-    </main>
-  );
-}
-
 type PrimaryTab = "today" | "cycle" | "progress";
 type AppTab = PrimaryTab | "profile";
 
 type AppIconName = PrimaryTab | "profile";
-type ThemeName = "blue" | "bronze" | "chrome";
 
 const PRIMARY_TABS: ReadonlyArray<{ id: PrimaryTab; label: string }> = [
   { id: "today", label: "Heute" },
@@ -648,251 +313,212 @@ function AppIcon({ name }: { name: AppIconName }) {
   );
 }
 
-const APP_THEMES: Array<{ id: ThemeName; label: string; meta: string }> = [
-  { id: "blue", label: "Cobalt Blue", meta: "Tiefblau · klar · fokussiert" },
-  { id: "bronze", label: "Bronze Brown", meta: "Warm · massiv · erwachsen" },
-  { id: "chrome", label: "White Chrome", meta: "Silber · clean · futuristisch" },
-];
+const ONBOARDING_FOCUS_COPY: Record<FocusKind, {
+  title: string;
+  description: string;
+  nameLabel: string;
+  startLabel: string;
+  goalLabel: string;
+  criterionLabel: string;
+  saveLabel: string;
+  example: Focus;
+}> = {
+  main: {
+    title: "Was soll sich in 30 Tagen messbar verändern?",
+    description: "Wähle ein Ergebnis, das du selbst beeinflussen und eindeutig prüfen kannst.",
+    nameLabel: "Mein Hauptfokus",
+    startLabel: "Wo stehst du heute?",
+    goalLabel: "Was ist an Tag 30 erreicht?",
+    criterionLabel: "Wann zählt dieser Fokus heute als erfüllt?",
+    saveLabel: "Hauptfokus festlegen",
+    example: {
+      id: "example-main",
+      kind: "main",
+      name: "30 ASAS-Verkäufe",
+      startPoint: "0 Verkäufe",
+      goal: "30 Verkäufe",
+      dailyCriterion: "Ich kontaktiere fünf passende Creator.",
+    },
+  },
+  stability: {
+    title: "Was hält deinen Alltag stabil?",
+    description: "Wähle eine Aktivität, die dir regelmäßig Struktur oder Ausgleich gibt.",
+    nameLabel: "Mein Stabilitätsfokus",
+    startLabel: "Wie sieht es heute aus?",
+    goalLabel: "Welcher Zustand soll nach 30 Tagen normal sein?",
+    criterionLabel: "Wann zählt dieser Fokus heute als erfüllt?",
+    saveLabel: "Stabilitätsfokus festlegen",
+    example: {
+      id: "example-stability",
+      kind: "stability",
+      name: "Schlafrhythmus",
+      startPoint: "Ich schlafe und stehe unregelmäßig auf.",
+      goal: "Ich stehe an mindestens 24 Tagen bis 08:00 Uhr auf.",
+      dailyCriterion: "Ich bin spätestens um 00:30 Uhr im Bett.",
+    },
+  },
+  discipline: {
+    title: "Welche klare Regel hältst du 30 Tage ein?",
+    description: "Wähle eine Handlung, die vollständig in deiner Kontrolle liegt.",
+    nameLabel: "Meine Disziplinregel",
+    startLabel: "Wie gehst du heute damit um?",
+    goalLabel: "Was soll nach 30 Tagen selbstverständlich sein?",
+    criterionLabel: "Wann ist die Regel heute erfüllt?",
+    saveLabel: "Disziplinfokus festlegen",
+    example: {
+      id: "example-discipline",
+      kind: "discipline",
+      name: "Beim ersten Wecker aufstehen",
+      startPoint: "Ich drücke häufig auf Snooze.",
+      goal: "Ich stehe ohne Diskussion beim ersten Wecker auf.",
+      dailyCriterion: "Ich stehe beim ersten Klingeln auf.",
+    },
+  },
+};
 
-function storedTheme(): ThemeName {
-  if (typeof window === "undefined") return "blue";
-  const stored = window.localStorage.getItem("asas-theme");
-  return stored === "bronze" || stored === "chrome" ? stored : "blue";
-}
-
-function ThemeSwitcher() {
-  const [theme, setTheme] = useState<ThemeName>(storedTheme);
-  const [open, setOpen] = useState(false);
-
-  useEffect(() => {
-    document.documentElement.dataset.asasTheme = theme;
-    window.localStorage.setItem("asas-theme", theme);
-  }, [theme]);
-
-  const selectTheme = (next: ThemeName) => {
-    setTheme(next);
-    setOpen(false);
-  };
-
-  return (
-    <>
-      <button className={`theme-trigger ${theme}`} aria-label="App-Design ändern" onClick={() => setOpen(true)}>
-        <i /><i /><i />
-      </button>
-      {open && (
-        <div className="theme-layer" role="dialog" aria-modal="true" aria-label="ASAS Design auswählen" onClick={() => setOpen(false)}>
-          <section className="theme-sheet" onClick={(event) => event.stopPropagation()}>
-            <header><div><span>APP DESIGN</span><h2>Wähle deinen Look.</h2></div><button onClick={() => setOpen(false)}>×</button></header>
-            <div className="theme-options">
-              {APP_THEMES.map((option) => (
-                <button className={`${option.id} ${theme === option.id ? "active" : ""}`} key={option.id} onClick={() => selectTheme(option.id)}>
-                  <i className="theme-preview"><b /><b /><b /></i>
-                  <span><strong>{option.label}</strong><small>{option.meta}</small></span>
-                  <em>{theme === option.id ? "✓" : "›"}</em>
-                </button>
-              ))}
-            </div>
-          </section>
-        </div>
-      )}
-    </>
+const focusIsReady = (focus: Focus) =>
+  [focus.name, focus.startPoint, focus.goal, focus.dailyCriterion].every(
+    (value) => value.trim().length >= 3,
   );
-}
 
-function NativeTabBar({ active }: { active: PrimaryTab }) {
-  const tabs: { id: PrimaryTab; label: string }[] = [
-    { id: "today", label: "Heute" },
-    { id: "cycle", label: "Zyklus" },
-    { id: "progress", label: "Fortschritt" },
-  ];
-  return (
-    <nav className="native-tabbar" aria-label="App-Bereiche">
-      {tabs.map((tab) => (
-        <div className={active === tab.id ? `active ${tab.id}` : tab.id} key={tab.id}>
-          <AppIcon name={tab.id} />
-          <span>{tab.label}</span>
-        </div>
-      ))}
-    </nav>
-  );
-}
-
-function TutorialShell({
-  title,
-  step,
-  activeTab,
+function OnboardingShell({
+  phase,
   onBack,
   children,
-  footer,
 }: {
-  title: string;
-  step: number;
-  activeTab?: PrimaryTab;
+  phase: number;
   onBack?: () => void;
   children: React.ReactNode;
-  footer?: React.ReactNode;
 }) {
   return (
-    <main className="tutorial-app">
-      <header className="native-app-bar">
+    <main className="ob-shell">
+      <header className="ob-header">
         {onBack ? (
-          <button onClick={onBack} aria-label="Zurück">
-            ‹
-          </button>
+          <button onClick={onBack} aria-label="Zurück">←</button>
         ) : (
-          <span className="native-mark">A</span>
+          <span aria-hidden="true" />
         )}
-        <div>
-          <strong>{title}</strong>
-          <small>ASAS</small>
-        </div>
-        <span className="tutorial-count">{step}/12</span>
+        {/* Static brand asset; intrinsic size is handled by the onboarding header. */}
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src="/asas-wordmark-white.png" alt="ASAS" />
+        <span>{phase + 1}/7</span>
       </header>
-      <div className="native-progress" aria-label={`Schritt ${step} von 12`}>
-        <i style={{ width: `${(step / 12) * 100}%` }} />
+      <div className="ob-progress" aria-label={`Phase ${phase + 1} von 7`}>
+        <i style={{ width: `${((phase + 1) / 7) * 100}%` }} />
       </div>
-      <section className="tutorial-scroll">{children}</section>
-      {footer && <footer className="tutorial-footer">{footer}</footer>}
-      {activeTab && <NativeTabBar active={activeTab} />}
+      <section className="ob-content">{children}</section>
     </main>
   );
 }
 
-function CoachCard({
-  label,
-  title,
-  copy,
-  action,
-  onAction,
-}: {
-  label: string;
-  title: string;
-  copy: string;
-  action: string;
-  onAction: () => void;
-}) {
-  return (
-    <aside className="coach-card">
-      <div className="coach-step">
-        <i aria-hidden="true" />
-        <span>{label}</span>
-      </div>
-      <div className="coach-copy">
-        <h2>{title}</h2>
-        <p>{copy}</p>
-      </div>
-      <button className="native-primary coach-action" onClick={onAction}>
-        <span>{action}</span>
-        <i aria-hidden="true">→</i>
-      </button>
-    </aside>
-  );
-}
-
-function FocusSetupScreen({
+function ProgressiveFocusPhase({
   focus,
   index,
+  focusStep,
   updateFocus,
-  onBack,
-  onSave,
+  setFocusStep,
+  onBackPhase,
+  onComplete,
 }: {
   focus: Focus;
   index: number;
+  focusStep: number;
   updateFocus: (field: keyof Focus, value: string) => void;
-  onBack: () => void;
-  onSave: () => void;
+  setFocusStep: (step: number) => void;
+  onBackPhase: () => void;
+  onComplete: () => void;
 }) {
-  const definition = FOCUS_DEFINITIONS[focus.kind];
-  const ready = [focus.name, focus.startPoint, focus.goal, focus.dailyCriterion].every(
-    (value) => value.trim().length >= 3,
-  );
-  return (
-    <TutorialShell
-      title={definition.title}
-      step={4 + index}
-      onBack={onBack}
-      footer={
-        <button className="native-primary" disabled={!ready} onClick={onSave}>
-          {definition.title} festlegen
-        </button>
-      }
-    >
-      <section className={`focus-definition ${focus.kind}`}>
-        <div className="focus-definition-icon" aria-hidden="true">
-          0{index + 1}
-        </div>
-        <div>
-          <span>{definition.role}</span>
-          <h1>{definition.shortTitle}</h1>
-          <p>{definition.description}</p>
-        </div>
-        <div className="requirements-sheet">
-          <strong>Das muss passen</strong>
-          <ul className="requirement-chips">
-            {definition.requirements.map((requirement) => (
-              <li key={requirement}>{requirement}</li>
-            ))}
-          </ul>
-          <details className="focus-purpose">
-            <summary>Warum dieser Fokus?</summary>
-            <p>{definition.purpose}</p>
-          </details>
-        </div>
-      </section>
-      <section className="native-form">
-        <p className="native-section-label">DEINE DEFINITION</p>
-        <TextField
-          label={definition.nameLabel}
-          placeholder={definition.namePlaceholder}
-          value={focus.name}
-          onChange={(value) => updateFocus("name", value)}
-          maxLength={42}
-        />
-        <TextArea
-          label={definition.startLabel}
-          placeholder={definition.startPlaceholder}
-          value={focus.startPoint}
-          onChange={(value) => updateFocus("startPoint", value)}
-        />
-        <TextArea
-          label={definition.goalLabel}
-          placeholder={definition.goalPlaceholder}
-          value={focus.goal}
-          onChange={(value) => updateFocus("goal", value)}
-        />
-        <TextArea
-          label={definition.criterionLabel}
-          placeholder={definition.criterionPlaceholder}
-          value={focus.dailyCriterion}
-          onChange={(value) => updateFocus("dailyCriterion", value)}
-        />
-      </section>
-    </TutorialShell>
-  );
-}
+  const copy = ONBOARDING_FOCUS_COPY[focus.kind];
+  const canContinue =
+    focusStep === 0
+      ? focus.name.trim().length >= 3
+      : focusStep === 1
+        ? focus.startPoint.trim().length >= 3 && focus.goal.trim().length >= 3
+        : focus.dailyCriterion.trim().length >= 3;
+  const back = () => focusStep > 0 ? setFocusStep(focusStep - 1) : onBackPhase();
+  const next = () => focusStep < 3 ? setFocusStep(focusStep + 1) : onComplete();
 
-function TutorialFocusHub({ focuses }: { focuses: Focus[] }) {
   return (
-    <div className="tutorial-focus-list">
-      {focuses.map((focus, index) => {
-        const definition = FOCUS_DEFINITIONS[focus.kind];
-        const complete = Boolean(focus.name.trim());
-        return (
-          <article className={complete ? "complete" : ""} key={focus.id}>
-            <div className={`focus-orb ${focus.kind}`}>0{index + 1}</div>
-            <div>
-              <span>{definition.title}</span>
-              <strong>{complete ? focus.name : definition.role}</strong>
+    <OnboardingShell phase={3 + index} onBack={back}>
+      <p className="ob-eyebrow">FOKUS {index + 1} VON 3</p>
+      <h1>{copy.title}</h1>
+      <p className="ob-lead">{copy.description}</p>
+      <div className="ob-substeps" aria-label={`Teil ${focusStep + 1} von 4`}>
+        {[0, 1, 2, 3].map((part) => <i className={part <= focusStep ? "active" : ""} key={part} />)}
+      </div>
+
+      <details className="ob-example">
+        <summary>Beispiel anzeigen</summary>
+        <dl>
+          <div><dt>{copy.nameLabel}</dt><dd>{copy.example.name}</dd></div>
+          <div><dt>Heute</dt><dd>{copy.example.startPoint}</dd></div>
+          <div><dt>Tag 30</dt><dd>{copy.example.goal}</dd></div>
+          <div><dt>Heute erfüllt, wenn</dt><dd>{copy.example.dailyCriterion}</dd></div>
+        </dl>
+      </details>
+
+      {focusStep === 0 && (
+        <section className="ob-fields">
+          <TextField
+            label={copy.nameLabel}
+            placeholder={copy.example.name}
+            value={focus.name}
+            onChange={(value) => updateFocus("name", value)}
+            maxLength={52}
+          />
+        </section>
+      )}
+      {focusStep === 1 && (
+        <section className="ob-fields">
+          <TextArea
+            label={copy.startLabel}
+            placeholder={copy.example.startPoint}
+            value={focus.startPoint}
+            onChange={(value) => updateFocus("startPoint", value)}
+          />
+          <TextArea
+            label={copy.goalLabel}
+            placeholder={copy.example.goal}
+            value={focus.goal}
+            onChange={(value) => updateFocus("goal", value)}
+          />
+        </section>
+      )}
+      {focusStep === 2 && (
+        <section className="ob-fields">
+          <TextArea
+            label={copy.criterionLabel}
+            placeholder={copy.example.dailyCriterion}
+            value={focus.dailyCriterion}
+            onChange={(value) => updateFocus("dailyCriterion", value)}
+          />
+          <p className="ob-guidance">Die Regel muss am Abend eindeutig mit Ja oder Nein beantwortbar sein.</p>
+          {focus.dailyCriterion.trim().length >= 3 && (
+            <div className="ob-question-preview">
+              <span>AM ABEND FRAGT ASAS</span>
+              <p>Hast du heute {focus.dailyCriterion.trim()} umgesetzt?</p>
             </div>
-            <i>{complete ? "✓" : "›"}</i>
-          </article>
-        );
-      })}
-    </div>
+          )}
+        </section>
+      )}
+      {focusStep === 3 && (
+        <section className="ob-focus-summary">
+          <div><span>FOKUS</span><strong>{focus.name}</strong></div>
+          <div><span>HEUTE</span><p>{focus.startPoint}</p></div>
+          <div><span>TAG 30</span><p>{focus.goal}</p></div>
+          <div><span>TÄGLICHE JA/NEIN-REGEL</span><p>{focus.dailyCriterion}</p></div>
+          <button onClick={() => setFocusStep(0)}>Angaben bearbeiten</button>
+        </section>
+      )}
+
+      <button className="ob-primary" disabled={focusStep < 3 && !canContinue} onClick={next}>
+        {focusStep < 3 ? "Weiter" : copy.saveLabel}
+      </button>
+    </OnboardingShell>
   );
 }
 
-function OnboardingV2({
+function Onboarding({
   state,
   update,
   onStart,
@@ -902,9 +528,8 @@ function OnboardingV2({
   onStart: () => void;
 }) {
   const step = state.onboardingStep;
-  const [tutorialAnswers, setTutorialAnswers] = useState<boolean[]>([]);
   const setStep = (next: number) =>
-    update((current) => ({ ...current, onboardingStep: next }));
+    update((current) => ({ ...current, onboardingStep: Math.max(0, Math.min(6, next)) }));
   const updateFocus = (index: number, field: keyof Focus, value: string) =>
     update((current) => ({
       ...current,
@@ -916,274 +541,91 @@ function OnboardingV2({
       },
     }));
 
+  const setFocusStep = (index: number, next: number) =>
+    update((current) => ({
+      ...current,
+      draft: {
+        ...current.draft,
+        focusSteps: current.draft.focusSteps.map((focusStep, focusIndex) =>
+          focusIndex === index ? Math.max(0, Math.min(3, next)) : focusStep,
+        ),
+      },
+    }));
+
+  const requestNotifications = async () => {
+    if (!("Notification" in window)) {
+      update((current) => ({
+        ...current,
+        draft: { ...current.draft, notificationPermission: "unsupported" },
+      }));
+      return;
+    }
+    const permission = await Notification.requestPermission();
+    update((current) => ({
+      ...current,
+      draft: { ...current.draft, notificationPermission: permission },
+    }));
+  };
+
   if (step === 0) {
     return (
-      <main className="native-welcome">
-        <header>
-          <span className="native-mark large">A</span>
-          <span>ASAS</span>
-        </header>
-        <section>
-          <div className="welcome-cycle" aria-hidden="true">
-            <i />
-            <strong>30</strong>
-            <span>TAGE</span>
-          </div>
-          <p>DEIN ERSTER ZYKLUS</p>
-          <h1>Dein System.<br />In 30 Tagen sichtbar.</h1>
-          <span className="welcome-copy">
-            Fokus, Check und Fortschritt – direkt in der App eingerichtet.
-          </span>
-        </section>
-        <button className="native-primary" onClick={() => setStep(1)}>
-          App kennenlernen
-        </button>
-      </main>
+      <OnboardingShell phase={0}>
+        <p className="ob-eyebrow">DEIN ERSTER 30-TAGE-ZYKLUS</p>
+        <h1>Sieh jeden Abend ehrlich, ob du wirklich vorankommst.</h1>
+        <p className="ob-lead">Du legst jetzt drei klare Bereiche fest. Danach beantwortest du täglich drei Ja/Nein-Fragen. Nach 30 Tagen zeigt dir der Mirror, was funktioniert hat.</p>
+        <p className="ob-time-note">Einrichtung etwa 5 Minuten · danach etwa 1 Minute täglich</p>
+        <button className="ob-primary" onClick={() => setStep(1)}>Ersten Zyklus einrichten</button>
+      </OnboardingShell>
     );
   }
 
   if (step === 1) {
     return (
-      <TutorialShell title="Heute" step={1} activeTab="today" onBack={() => setStep(0)}>
-        <section className="native-today-preview">
-          <div className="native-day-ring">
-            <strong>01</strong>
-            <span>VON 30</span>
-          </div>
-          <div>
-            <span>DEIN ZYKLUS</span>
-            <h1>Noch nicht gestartet</h1>
-            <p>Hier zählt nur der heutige Schritt.</p>
-          </div>
-        </section>
-        <section className="native-group muted-preview">
-          <article><span>Rahmenimpuls</span><strong>Wird im Zyklus festgelegt</strong></article>
-          <article><span>Daily Check</span><strong>Öffnet zu deiner Check-Zeit</strong></article>
-        </section>
-        <CoachCard
-          label="1 · HEUTE"
-          title="Ein Blick. Klare Richtung."
-          copy="Drei Fokusse, dein Streak und der nächste Check."
-          action="Zum Zyklus"
-          onAction={() => setStep(2)}
-        />
-      </TutorialShell>
+      <OnboardingShell phase={1} onBack={() => setStep(0)}>
+        <h1>So funktioniert ASAS</h1>
+        <div className="ob-how">
+          {[
+            ["01", "Festlegen", "Drei Bereiche, die für 30 Tage zählen."],
+            ["02", "Prüfen", "Jeden Abend drei klare Ja/Nein-Fragen."],
+            ["03", "Erkennen", "Nach 30 Tagen zeigt dir der Mirror dein echtes Muster."],
+          ].map(([number, title, copy]) => (
+            <article key={number}><span>{number}</span><div><strong>{title}</strong><p>{copy}</p></div></article>
+          ))}
+        </div>
+        <button className="ob-primary" onClick={() => setStep(2)}>Weiter zum Rahmen</button>
+      </OnboardingShell>
     );
   }
 
-  if (step === 2 || step === 4 || step === 8) {
-    const frameDone = step > 2;
-    const action = step === 2 ? () => setStep(3) : step === 4 ? () => setStep(5) : () => setStep(9);
+  if (step === 2) {
     return (
-      <TutorialShell title="Zyklus" step={step} activeTab="cycle" onBack={() => setStep(step - 1)}>
-        <section className="cycle-native-header">
-          <span>DEIN 30-TAGE-RAHMEN</span>
-          <h1>{step === 8 ? "Dein Zyklus steht." : "Eine Richtung. Drei Aufgaben."}</h1>
-        </section>
-        <button className={frameDone ? "frame-row complete" : "frame-row highlighted"} onClick={() => setStep(3)}>
-          <div className="frame-symbol">◇</div>
-          <div>
-            <span>RAHMENIMPULS</span>
-            <strong>{FRAME_IMPULSE.title}</strong>
-            <small>{FRAME_IMPULSE.summary}</small>
-          </div>
-          <i>{frameDone ? "✓" : "›"}</i>
-        </button>
-        <p className="native-section-label">DEINE DREI FOKUSSE</p>
-        <TutorialFocusHub focuses={state.draft.focuses} />
-        <CoachCard
-          label={step === 2 ? "2 · RAHMEN" : step === 4 ? "4 · FOKUSSE" : "8 · FERTIG"}
-          title={
-            step === 2
-              ? "Erst der Rahmen."
-              : step === 4
-                ? "Drei Fokusse. Drei Aufgaben."
-                : "Dein Zyklus steht."
-          }
-          copy={
-            step === 2
-              ? "Er bestimmt, wie du die 30 Tage angehst."
-              : step === 4
-                ? "Verändern. Stabilisieren. Kontrollieren."
-                : "Teste jetzt die tägliche Auswertung."
-          }
-          action={step === 2 ? "Rahmenimpuls öffnen" : step === 4 ? "Hauptfokus festlegen" : "Daily Check testen"}
-          onAction={action}
-        />
-      </TutorialShell>
+      <OnboardingShell phase={2} onBack={() => setStep(1)}>
+        <p className="ob-eyebrow">DEIN RAHMEN FÜR DIESE 30 TAGE</p>
+        <p className="ob-category">RAHMENIMPULS</p>
+        <h1>Verdichtung</h1>
+        <p className="ob-frame-copy">Beginne nichts Neues. Führe konsequent weiter, was bereits zählt.</p>
+        <ul className="ob-frame-points">
+          <li>Bestehende Vorhaben weiterführen.</li>
+          <li>Die Umsetzung erhöhen.</li>
+          <li>Ergebnisse sichtbar machen.</li>
+        </ul>
+        <button className="ob-primary" onClick={() => setStep(3)}>Verstanden – Fokusse festlegen</button>
+      </OnboardingShell>
     );
   }
 
-  if (step === 3) {
+  if (step >= 3 && step <= 5) {
+    const index = step - 3;
     return (
-      <TutorialShell
-        title="Rahmenimpuls"
-        step={3}
-        onBack={() => setStep(2)}
-        footer={<button className="native-primary" onClick={() => setStep(4)}>Verstanden und übernommen</button>}
-      >
-        <section className="frame-detail">
-          <div className="frame-detail-mark">◇</div>
-          <span>RAHMENIMPULS · ZYKLUS 01</span>
-          <h1>{FRAME_IMPULSE.title}</h1>
-          <div className="frame-formula" aria-label="Bestehendes verdichten und sichtbar machen">
-            <span>BESTEHENDES</span>
-            <i>→</i>
-            <strong>VERDICHTEN</strong>
-            <i>→</i>
-            <span>SICHTBAR</span>
-          </div>
-          <p className="emphasis">{FRAME_IMPULSE.summary}</p>
-          <details className="frame-full-copy">
-            <summary>Impuls vollständig lesen</summary>
-            {FRAME_IMPULSE.lines.map((line) => <p key={line}>{line}</p>)}
-          </details>
-        </section>
-        <p className="frame-anchor">Bleibt 30 Tage in deiner Zyklusansicht.</p>
-      </TutorialShell>
-    );
-  }
-
-  if (step >= 5 && step <= 7) {
-    const index = step - 5;
-    return (
-      <FocusSetupScreen
+      <ProgressiveFocusPhase
         focus={state.draft.focuses[index]}
         index={index}
+        focusStep={state.draft.focusSteps[index] ?? 0}
         updateFocus={(field, value) => updateFocus(index, field, value)}
-        onBack={() => setStep(step === 5 ? 4 : step - 1)}
-        onSave={() => setStep(step + 1)}
+        setFocusStep={(next) => setFocusStep(index, next)}
+        onBackPhase={() => setStep(step - 1)}
+        onComplete={() => setStep(step + 1)}
       />
-    );
-  }
-
-  if (step === 9) {
-    const answerIndex = tutorialAnswers.length;
-    const complete = answerIndex === 3;
-    const completed = tutorialAnswers.filter(Boolean).length;
-    const score = scoreForCompleted(completed);
-    return (
-      <TutorialShell
-        title="Daily Check"
-        step={9}
-        onBack={() => {
-          if (tutorialAnswers.length) setTutorialAnswers((answers) => answers.slice(0, -1));
-          else setStep(8);
-        }}
-      >
-        {!complete ? (
-          <section className="tutorial-check">
-            <span>FOKUS {answerIndex + 1} VON 3</span>
-            <div className={`focus-orb ${state.draft.focuses[answerIndex].kind}`}>
-              0{answerIndex + 1}
-            </div>
-            <h1>Heute umgesetzt?</h1>
-            <strong>{state.draft.focuses[answerIndex].name}</strong>
-            <p>{state.draft.focuses[answerIndex].dailyCriterion}</p>
-            <div className="tutorial-answer-row">
-              <button onClick={() => setTutorialAnswers((answers) => [...answers, false])}>Nein</button>
-              <button className="yes" onClick={() => setTutorialAnswers((answers) => [...answers, true])}>Ja</button>
-            </div>
-          </section>
-        ) : (
-          <section className="tutorial-result">
-            <span>DEIN TESTERGEBNIS</span>
-            <div className={`result-orbit score-${score}`}>
-              <strong>{completed}/3</strong>
-              <small>{score} PUNKTE</small>
-            </div>
-            <h1>{resultForScore(score)}</h1>
-            <p>Ein ehrlicher Datenpunkt. Jeden Abend.</p>
-            <div className="score-scale">
-              {[0, 35, 75, 100].map((value) => <i className={score === value ? "active" : ""} key={value}>{value}</i>)}
-            </div>
-            <button className="native-primary" onClick={() => setStep(10)}>Fortschritt ansehen</button>
-          </section>
-        )}
-      </TutorialShell>
-    );
-  }
-
-  if (step === 10) {
-    return (
-      <TutorialShell title="Fortschritt" step={10} activeTab="progress" onBack={() => setStep(9)}>
-        <section className="progress-native-header">
-          <div><span>CHECK-STREAK</span><strong>7</strong><small>TAGE</small></div>
-          <div><span>UMSETZUNG</span><strong>75</strong><small>%</small></div>
-        </section>
-        <TrajectoryChart preview />
-        <section className="native-raster">
-          <header><strong>30 Tage</strong><span>Zyklus 01</span></header>
-          <div>{Array.from({ length: 30 }, (_, index) => <i className={index < 7 ? `done d${index}` : ""} key={index}>{index + 1}</i>)}</div>
-        </section>
-        <section className="native-group progress-functions">
-          <article><span>Mirror</span><strong>Öffnet nach Tag 30</strong><i>›</i></article>
-          <article><span>Rang</span><strong>Noch ohne Einstufung</strong><i>—</i></article>
-        </section>
-        <CoachCard
-          label="10 · FORTSCHRITT"
-          title="Deine Strecke wird sichtbar."
-          copy="Linie, Streak und 30-Tage-Mirror statt Bauchgefühl."
-          action="Check-Zeit festlegen"
-          onAction={() => setStep(11)}
-        />
-      </TutorialShell>
-    );
-  }
-
-  if (step === 11) {
-    const requestNotifications = async () => {
-      if (!("Notification" in window)) {
-        update((current) => ({
-          ...current,
-          draft: { ...current.draft, notificationPermission: "unsupported" },
-        }));
-        return;
-      }
-      const permission = await Notification.requestPermission();
-      update((current) => ({
-        ...current,
-        draft: { ...current.draft, notificationPermission: permission },
-      }));
-    };
-    return (
-      <TutorialShell title="Einstellungen" step={11} onBack={() => setStep(10)}>
-        <section className="settings-native-header">
-          <span>DEIN RHYTHMUS</span>
-          <h1>Wann endet dein Tag?</h1>
-          <p>Du wählst den Start. 00:00 Uhr bleibt die Grenze.</p>
-        </section>
-        <section className="native-group settings-native-list">
-          <label>
-            <div><span>Daily Check</span><small>20:00 bis 23:00 Uhr</small></div>
-            <input
-              type="time"
-              min="20:00"
-              max="23:00"
-              step="900"
-              value={state.draft.checkTime}
-              onChange={(event) => {
-                const value = event.target.value;
-                if (value >= "20:00" && value <= "23:00") {
-                  update((current) => ({ ...current, draft: { ...current.draft, checkTime: value } }));
-                }
-              }}
-            />
-          </label>
-          <button onClick={requestNotifications}>
-            <div><span>Erinnerung</span><small>Nur bei geöffneter App im Prototyp</small></div>
-            <strong>{state.draft.notificationPermission === "granted" ? "Aktiv" : "Einrichten"}</strong>
-          </button>
-          <article><div><span>Abgabefrist</span><small>Unveränderlich</small></div><strong>00:00</strong></article>
-        </section>
-        <CoachCard
-          label="11 · PROFIL"
-          title="Dein Rhythmus steht."
-          copy="Im nächsten Zyklus kannst du die Zeit neu wählen."
-          action="Zyklus abschließen"
-          onAction={() => setStep(12)}
-        />
-      </TutorialShell>
     );
   }
 
@@ -1193,21 +635,40 @@ function OnboardingV2({
   const checkAlreadyPassed = currentMinutes(now) >= checkMinutes;
   const effectiveStartChoice = checkAlreadyPassed ? "tomorrow" : state.draft.startChoice;
   const startDay = effectiveStartChoice === "today" ? today : addDays(today, 1);
+  const allFocusesReady = state.draft.focuses.every(focusIsReady);
   return (
-    <TutorialShell
-      title="Zyklus starten"
-      step={12}
-      onBack={() => setStep(11)}
-      footer={<button className="native-primary" onClick={onStart}>Zyklus verbindlich starten</button>}
-    >
-      <section className="lock-sheet">
-        <div className="lock-symbol">⌁</div>
-        <span>LETZTE PRÜFUNG</span>
-        <h1>Ab Start bleibt dein Fokus unverändert.</h1>
-        <p>Neue Definitionen sind erst mit Beginn des nächsten Zyklus möglich.</p>
-        <strong>ASAS greift nicht ein. Der Mirror reicht aus.</strong>
+    <OnboardingShell phase={6} onBack={() => setStep(5)}>
+      <h1>Dein Zyklus ist bereit.</h1>
+      <p className="ob-lead">Prüfe alles in Ruhe. Nach dem Start bleiben diese drei Fokusse 30 Tage unverändert, damit dein Ergebnis ehrlich vergleichbar bleibt.</p>
+      <section className="ob-review-frame">
+        <span>RAHMENIMPULS</span><strong>{FRAME_IMPULSE.title}</strong><p>Bestehendes konsequent weiterführen.</p>
       </section>
-      <section className="native-group start-choice-native">
+      <div className="ob-review-focuses">
+        {state.draft.focuses.map((focus, index) => (
+          <article key={focus.id}>
+            <div><span>{FOCUS_DEFINITIONS[focus.kind].title}</span><strong>{focus.name}</strong><p>{focus.dailyCriterion}</p></div>
+            <button onClick={() => { setFocusStep(index, 0); setStep(3 + index); }}>Bearbeiten</button>
+          </article>
+        ))}
+      </div>
+      <section className="ob-review-settings">
+        <label>
+          <span>CHECK-ZEIT · ABGABE BIS 00:00 UHR</span>
+          <input
+            type="time"
+            min="20:00"
+            max="23:00"
+            step="900"
+            value={state.draft.checkTime}
+            onChange={(event) => {
+              const value = event.target.value;
+              if (value >= "20:00" && value <= "23:00") {
+                update((current) => ({ ...current, draft: { ...current.draft, checkTime: value } }));
+              }
+            }}
+          />
+        </label>
+        <div className="ob-start-choice" aria-label="Startdatum auswählen">
         <button
           className={effectiveStartChoice === "today" ? "selected" : ""}
           disabled={checkAlreadyPassed}
@@ -1221,14 +682,24 @@ function OnboardingV2({
         >
           <span>Morgen</span><strong>{formatDay(addDays(today, 1))}</strong>
         </button>
+        </div>
+        {checkAlreadyPassed && <p className="ob-start-note">Deine Check-Zeit ist heute bereits vorbei. ASAS startet den vollständigen Zyklus deshalb automatisch morgen.</p>}
+        <div className="ob-period"><span>ZEITRAUM</span><strong>{formatDay(startDay)} — {formatDay(addDays(startDay, 29))}</strong></div>
       </section>
-      {checkAlreadyPassed && <p className="native-warning">Deine Check-Zeit ist heute bereits vorbei. Der Zyklus beginnt morgen.</p>}
-      <section className="cycle-period-native">
-        <span>ZYKLUS 01</span>
-        <strong>{formatDay(startDay)} — {formatDay(addDays(startDay, 29))}</strong>
-        <small>Rahmenimpuls: {FRAME_IMPULSE.title}</small>
+      <section className="ob-notification">
+        <div><strong>Soll ASAS dich an deinen Daily Check erinnern?</strong><p>Du kannst das später jederzeit ändern.</p></div>
+        {state.draft.notificationPermission === "granted" ? (
+          <span>Erinnerung aktiviert</span>
+        ) : state.draft.notificationPermission === "denied" ? (
+          <span>Im Browser abgelehnt · Zyklusstart bleibt möglich</span>
+        ) : state.draft.notificationPermission === "unsupported" ? (
+          <span>Auf diesem Gerät nicht unterstützt</span>
+        ) : (
+          <button onClick={requestNotifications}>Erinnerung aktivieren</button>
+        )}
       </section>
-    </TutorialShell>
+      <button className="ob-primary" disabled={!allFocusesReady} onClick={onStart}>Zyklus starten</button>
+    </OnboardingShell>
   );
 }
 
@@ -1286,11 +757,15 @@ function TextArea({
 function DailyCheckFlow({
   focuses,
   day,
+  showHelp,
+  onDismissHelp,
   onClose,
   onSubmit,
 }: {
   focuses: Focus[];
   day: string;
+  showHelp: boolean;
+  onDismissHelp: () => void;
   onClose: () => void;
   onSubmit: (answers: boolean[], reflection: string) => void;
 }) {
@@ -1327,6 +802,14 @@ function DailyCheckFlow({
         <div className="modal-progress">
           <i style={{ width: `${((step + 1) / 4) * 100}%` }} />
         </div>
+        {showHelp && step === 0 && (
+          <ContextHelp
+            eyebrow="DEIN ERSTER DAILY CHECK"
+            title="Drei ehrliche Antworten. Etwa eine Minute."
+            copy="Bewerte nur deine eigene Tagesregel. Nach dem Speichern bleibt der Check unverändert."
+            onDismiss={onDismissHelp}
+          />
+        )}
         {!isSummary ? (
           <div className="check-question">
             <p className="eyebrow">{formatDay(day)}</p>
@@ -1389,369 +872,18 @@ function DailyCheckFlow({
   );
 }
 
-// Kept temporarily so stored V6 prototype sessions remain source-compatible.
-// eslint-disable-next-line @typescript-eslint/no-unused-vars
-function ShareCard({
-  check,
-  cycleDay,
-  streak,
-  username,
-  onClose,
-}: {
-  check: DailyCheck;
-  cycleDay: number;
-  streak: number;
-  username?: string;
-  onClose: () => void;
-}) {
-  const [media, setMedia] = useState<{
-    file: File;
-    url: string;
-    kind: "image" | "video";
-  } | null>(null);
-  const [rendered, setRendered] = useState<{
-    url: string;
-    blob: Blob;
-    kind: "image" | "video";
-    extension: string;
-    audioIncluded: boolean;
-  } | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-
-  useEffect(
-    () => () => {
-      if (rendered) URL.revokeObjectURL(rendered.url);
-    },
-    [rendered],
-  );
-
-  useEffect(
-    () => () => {
-      if (media) URL.revokeObjectURL(media.url);
-    },
-    [media],
-  );
-
-  const loadMedia = (file?: File) => {
-    if (!file) return;
-    const kind = file.type.startsWith("video/") ? "video" : file.type.startsWith("image/") ? "image" : null;
-    if (!kind) {
-      setError("Bitte wähle ein Bild oder Video aus.");
-      return;
-    }
-    if (kind === "video" && file.size > 150 * 1024 * 1024) {
-      setError("Das Video darf für den Prototyp maximal 150 MB groß sein.");
-      return;
-    }
-    if (media) URL.revokeObjectURL(media.url);
-    if (rendered) URL.revokeObjectURL(rendered.url);
-    setRendered(null);
-    setError("");
-    setMedia({ file, kind, url: URL.createObjectURL(file) });
-  };
-
-  const createCanvas = () => {
-    const canvas = document.createElement("canvas");
-    canvas.width = 1080;
-    canvas.height = 1920;
-    const context = canvas.getContext("2d");
-    if (!context) throw new Error("Canvas wird auf diesem Gerät nicht unterstützt.");
-    return { canvas, context };
-  };
-
-  const drawStory = (
-    context: CanvasRenderingContext2D,
-    source?: HTMLImageElement | HTMLVideoElement,
-  ) => {
-    const canvas = context.canvas;
-    const background = context.createLinearGradient(0, 0, 0, canvas.height);
-    background.addColorStop(0, "#123a99");
-    background.addColorStop(1, "#05070d");
-    context.fillStyle = background;
-    context.fillRect(0, 0, canvas.width, canvas.height);
-
-    if (source) {
-      const sourceWidth = source instanceof HTMLVideoElement ? source.videoWidth : source.naturalWidth;
-      const sourceHeight = source instanceof HTMLVideoElement ? source.videoHeight : source.naturalHeight;
-      const scale = Math.max(canvas.width / sourceWidth, canvas.height / sourceHeight);
-      const width = sourceWidth * scale;
-      const height = sourceHeight * scale;
-      context.drawImage(
-        source,
-        (canvas.width - width) / 2,
-        (canvas.height - height) / 2,
-        width,
-        height,
-      );
-      const overlay = context.createLinearGradient(0, 0, 0, canvas.height);
-      overlay.addColorStop(0, "rgba(4, 6, 9, .28)");
-      overlay.addColorStop(0.5, "rgba(4, 6, 9, .38)");
-      overlay.addColorStop(1, "rgba(4, 6, 9, .94)");
-      context.fillStyle = overlay;
-      context.fillRect(0, 0, canvas.width, canvas.height);
-    }
-
-    context.fillStyle = "#2f6bff";
-    context.fillRect(72, 104, 84, 8);
-    context.fillStyle = "#f4f6f8";
-    context.font = "700 54px Arial, sans-serif";
-    context.fillText("ASAS", 72, 184);
-    if (username) {
-      context.fillStyle = "rgba(244, 246, 248, .62)";
-      context.font = "600 28px Arial, sans-serif";
-      context.textAlign = "right";
-      context.fillText(`@${username}`, canvas.width - 72, 184);
-      context.textAlign = "left";
-    }
-
-    context.fillStyle = "rgba(244, 246, 248, .7)";
-    context.font = "600 34px Arial, sans-serif";
-    context.fillText(`TAG ${String(cycleDay).padStart(2, "0")} / 30`, 72, 1280);
-    context.fillStyle = "#f4f6f8";
-    context.font = "700 122px Arial, sans-serif";
-    context.fillText(`${check.completed}/3`, 72, 1440);
-    context.font = "700 58px Arial, sans-serif";
-    context.fillText(resultForScore(check.score), 72, 1530);
-
-    context.fillStyle = "rgba(244, 246, 248, .62)";
-    context.font = "500 30px Arial, sans-serif";
-    context.fillText(
-      streak > 0 ? `${formatDays(streak)} Check-Streak` : "30 Tage. Ehrlich festgehalten.",
-      72,
-      1610,
-    );
-    context.fillStyle = "rgba(244, 246, 248, .4)";
-    context.font = "500 26px Arial, sans-serif";
-    context.fillText("Fortschritt sichtbar machen.", 72, 1800);
-  };
-
-  const setRenderedBlob = (
-    blob: Blob,
-    kind: "image" | "video",
-    extension: string,
-    audioIncluded: boolean,
-  ) => {
-    if (rendered) URL.revokeObjectURL(rendered.url);
-    setRendered({ blob, kind, extension, audioIncluded, url: URL.createObjectURL(blob) });
-  };
-
-  const generateImage = async () => {
-    const { canvas, context } = createCanvas();
-    let image: HTMLImageElement | undefined;
-    if (media?.kind === "image") {
-      image = await new Promise<HTMLImageElement>((resolve, reject) => {
-        const nextImage = new Image();
-        nextImage.onload = () => resolve(nextImage);
-        nextImage.onerror = reject;
-        nextImage.src = media.url;
-      });
-    }
-    drawStory(context, image);
-
-    const blob = await new Promise<Blob | null>((resolve) =>
-      canvas.toBlob(resolve, "image/png", 0.94),
-    );
-    if (!blob) throw new Error("Die Story-Karte konnte nicht erstellt werden.");
-    setRenderedBlob(blob, "image", "png", false);
-  };
-
-  const generateVideo = async () => {
-    if (!media || media.kind !== "video") return;
-    if (!("MediaRecorder" in window)) {
-      throw new Error("Dein Browser kann Videos noch nicht direkt verarbeiten.");
-    }
-
-    const { canvas, context } = createCanvas();
-    const video = document.createElement("video");
-    video.src = media.url;
-    video.preload = "auto";
-    video.playsInline = true;
-    video.muted = true;
-    await new Promise<void>((resolve, reject) => {
-      video.onloadeddata = () => resolve();
-      video.onerror = () => reject(new Error("Das Video konnte nicht geladen werden."));
-    });
-
-    const canvasStream = canvas.captureStream(30);
-    const capturable = video as HTMLVideoElement & {
-      captureStream?: () => MediaStream;
-      webkitCaptureStream?: () => MediaStream;
-    };
-    const sourceStream = capturable.captureStream?.() ?? capturable.webkitCaptureStream?.();
-    const audioTracks = sourceStream?.getAudioTracks() ?? [];
-    audioTracks.forEach((track) => canvasStream.addTrack(track));
-
-    const mimeType = [
-      "video/mp4;codecs=avc1.42E01E",
-      "video/mp4",
-      "video/webm;codecs=vp9",
-      "video/webm",
-    ].find((type) => MediaRecorder.isTypeSupported(type));
-    const recorder = new MediaRecorder(canvasStream, {
-      ...(mimeType ? { mimeType } : {}),
-      videoBitsPerSecond: 8_000_000,
-    });
-    const chunks: Blob[] = [];
-    const stopped = new Promise<Blob>((resolve, reject) => {
-      recorder.ondataavailable = (event) => {
-        if (event.data.size) chunks.push(event.data);
-      };
-      recorder.onerror = () => reject(new Error("Die Video-Verarbeitung wurde abgebrochen."));
-      recorder.onstop = () => resolve(new Blob(chunks, { type: recorder.mimeType || "video/webm" }));
-    });
-
-    video.currentTime = 0;
-    drawStory(context, video);
-    recorder.start(250);
-    await video.play();
-    const maxDuration = Math.min(Number.isFinite(video.duration) ? video.duration : 15, 15);
-    await new Promise<void>((resolve) => {
-      const drawFrame = () => {
-        drawStory(context, video);
-        if (video.ended || video.currentTime >= maxDuration) {
-          video.pause();
-          if (recorder.state !== "inactive") recorder.stop();
-          resolve();
-          return;
-        }
-        requestAnimationFrame(drawFrame);
-      };
-      requestAnimationFrame(drawFrame);
-    });
-    const blob = await stopped;
-    const extension = blob.type.includes("mp4") ? "mp4" : "webm";
-    setRenderedBlob(blob, "video", extension, audioTracks.length > 0);
-    sourceStream?.getTracks().forEach((track) => track.stop());
-    canvasStream.getTracks().forEach((track) => track.stop());
-  };
-
-  const generate = async () => {
-    setBusy(true);
-    setError("");
-    try {
-      if (media?.kind === "video") await generateVideo();
-      else await generateImage();
-    } catch (nextError) {
-      setError(nextError instanceof Error ? nextError.message : "Story konnte nicht erstellt werden.");
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const share = async () => {
-    if (!rendered) return;
-    const file = new File([rendered.blob], `asas-tag-${cycleDay}.${rendered.extension}`, {
-      type: rendered.blob.type,
-    });
-    if (navigator.share && navigator.canShare?.({ files: [file] })) {
-      await navigator.share({ files: [file], title: `ASAS · Tag ${cycleDay}` });
-    }
-  };
-
-  return (
-    <div className="modal-layer" role="dialog" aria-modal="true">
-      <section className="share-modal">
-        <header>
-          <div>
-            <p className="eyebrow">STORY STUDIO</p>
-            <h2>Fortschritt auf deinem Content.</h2>
-          </div>
-          <button onClick={onClose} aria-label="Schließen">
-            ×
-          </button>
-        </header>
-        <p className="share-privacy">
-          Bild und Video werden nur auf deinem Gerät verarbeitet. Fokusnamen und
-          Ziele bleiben privat.
-        </p>
-        <label className="photo-input">
-          <span>{media ? "Medium ändern" : "Bild oder Video wählen"}</span>
-          <small>Video-Clips werden auf 15 Sekunden begrenzt.</small>
-          <input
-            type="file"
-            accept="image/*,video/*"
-            onChange={(event) => loadMedia(event.target.files?.[0])}
-          />
-        </label>
-        {media && (
-          <div className="story-media-preview">
-            {media.kind === "video" ? (
-              <video src={media.url} controls playsInline muted loop aria-label="Gewähltes Story-Video" />
-            ) : (
-              // Blob URLs stay local and cannot use the Next image optimizer.
-              // eslint-disable-next-line @next/next/no-img-element
-              <img src={media.url} alt="Gewählter Story-Hintergrund" />
-            )}
-            <div className="story-preview-overlay">
-              <span>ASAS</span>
-              <div>
-                <small>TAG {String(cycleDay).padStart(2, "0")} / 30</small>
-                <strong>{check.completed}/3</strong>
-                <p>{resultForScore(check.score)}</p>
-              </div>
-            </div>
-          </div>
-        )}
-        <button className="primary-button" disabled={busy} onClick={generate}>
-          {busy ? "Story wird verarbeitet …" : media?.kind === "video" ? "Story-Video erstellen" : "Story-Bild erstellen"}
-        </button>
-        {error && <p className="share-error" role="alert">{error}</p>}
-        {rendered && (
-          <div className="rendered-share">
-            {rendered.kind === "video" ? (
-              <video src={rendered.url} controls playsInline aria-label="Fertiges ASAS Story-Video" />
-            ) : (
-              // Canvas output is a temporary local Blob URL.
-              // eslint-disable-next-line @next/next/no-img-element
-              <img src={rendered.url} alt="Fertiges ASAS Story-Bild" />
-            )}
-            {rendered.kind === "video" && !rendered.audioIncluded && (
-              <p>Dein Browser hat den Clip ohne Ton erstellt. Das Original bleibt unverändert.</p>
-            )}
-            <div>
-              <a download={`asas-tag-${cycleDay}.${rendered.extension}`} href={rendered.url}>
-                {rendered.kind === "video" ? "Video speichern" : "Bild speichern"}
-              </a>
-              {typeof navigator !== "undefined" && navigator.share && (
-                <button onClick={share}>Direkt teilen</button>
-              )}
-            </div>
-          </div>
-        )}
-      </section>
-    </div>
-  );
-}
 
 function TrajectoryChart({
-  checks = [],
-  preview = false,
+  checks,
 }: {
-  checks?: DailyCheck[];
-  preview?: boolean;
+  checks: DailyCheck[];
 }) {
-  const values = preview
-    ? [35, 75, 75, 100, 75, 100, 100]
-    : checks
-        .filter((check) => check.status === "submitted")
-        .slice(-7)
-        .map((check) => check.score);
-  const sourceValues = values.length ? values : [0];
-  const plotValues = sourceValues.length < 2
-    ? sourceValues
-    : sourceValues.flatMap((value, index) => {
-        if (index === sourceValues.length - 1) return [value];
-        const next = sourceValues[index + 1];
-        const direction = index % 2 === 0 ? 1 : -1;
-        const clampPoint = (point: number) => Math.max(0, Math.min(100, point));
-        return [
-          value,
-          clampPoint(value + (next - value) * .24 + direction * 9),
-          clampPoint(value + (next - value) * .52 - direction * 7),
-          clampPoint(value + (next - value) * .78 + direction * 6),
-        ];
-      });
+  const values = checks
+    .filter((check) => check.status === "submitted")
+    .slice(-7)
+    .map((check) => check.score);
+  if (!values.length) return null;
+  const plotValues = values.length === 1 ? [values[0], values[0]] : values;
   const width = 320;
   const height = 118;
   const inset = 10;
@@ -1767,7 +899,6 @@ function TrajectoryChart({
   const line = points
     .map((point, index) => `${index === 0 ? "M" : "L"}${point.x},${point.y}`)
     .join(" ");
-  const area = `${line} L${points.at(-1)!.x},${height - inset} L${points[0].x},${height - inset} Z`;
   const latest = values.at(-1) ?? 0;
 
   return (
@@ -1780,20 +911,12 @@ function TrajectoryChart({
         <b>{latest}%</b>
       </header>
       <svg className="spike-chart" viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`Letzter Wert ${latest} Prozent`}>
-        <defs>
-          <linearGradient id="trajectory-area" x1="0" x2="0" y1="0" y2="1">
-            <stop offset="0" stopColor="currentColor" stopOpacity=".34" />
-            <stop offset="1" stopColor="currentColor" stopOpacity="0" />
-          </linearGradient>
-        </defs>
-        {[25, 50, 75, 100].map((value) => {
+        {[0, 50, 100].map((value) => {
           const y = height - inset - (value / 100) * (height - inset * 2);
           return <line className="trajectory-gridline" x1={inset} x2={width - inset} y1={y} y2={y} key={value} />;
         })}
-        {values.length > 0 && <path className="trajectory-area" d={area} />}
         {values.length > 0 && <path className="trajectory-line spike-line" d={line} />}
         {values.length > 0 && <circle className="latest" cx={points.at(-1)!.x} cy={points.at(-1)!.y} r="4.5" />}
-        {!values.length && <path className="trajectory-empty" d={`M${inset},${height - inset} L${width - inset},${height - inset}`} />}
       </svg>
       <footer>
         <span>VOR 7 CHECKS</span>
@@ -1808,62 +931,24 @@ function CyclePerformanceBackdrop({ checks }: { checks: DailyCheck[] }) {
     .filter((check) => check.status === "submitted")
     .slice(-14)
     .map((check) => check.score);
-  const display = values.length > 1
-    ? values
-    : values.length === 1
-      ? [values[0], values[0]]
-      : [58, 67, 61, 74, 70, 82, 78, 88];
+  if (!values.length) return null;
+  const display = values.length > 1 ? values : [values[0], values[0]];
   const width = 380;
   const height = 170;
   const anchors = display.map((value, index) => ({
     x: (index / Math.max(1, display.length - 1)) * width,
-    y: 126 - (value / 100) * 54,
+    y: height - 20 - (value / 100) * (height - 40),
   }));
-  const points = anchors.flatMap((anchor, index) => {
-    if (index === 0) return [anchor];
-    const previous = anchors[index - 1];
-    const dx = anchor.x - previous.x;
-    const dy = anchor.y - previous.y;
-    const microMove = index % 2 === 0 ? 3.2 : -3.2;
-    return [
-      { x: previous.x + dx * .32, y: previous.y + dy * .32 + microMove },
-      { x: previous.x + dx * .68, y: previous.y + dy * .68 - microMove * .55 },
-      anchor,
-    ];
-  });
-  const firstPoint = points[0];
-  const lastPoint = points.at(-1)!;
-  const line = points.slice(1, -1).reduce((path, point, index) => {
-    const previous = points[index];
-    const next = points[index + 2];
-    const cornerRadius = .2;
-    const before = {
-      x: point.x + (previous.x - point.x) * cornerRadius,
-      y: point.y + (previous.y - point.y) * cornerRadius,
-    };
-    const after = {
-      x: point.x + (next.x - point.x) * cornerRadius,
-      y: point.y + (next.y - point.y) * cornerRadius,
-    };
-    return `${path} L${before.x},${before.y} Q${point.x},${point.y} ${after.x},${after.y}`;
-  }, `M${firstPoint.x},${firstPoint.y}`) + ` L${lastPoint.x},${lastPoint.y}`;
-  const area = `${line} L${width},${height} L0,${height} Z`;
+  const line = anchors
+    .map((point, index) => `${index === 0 ? "M" : "L"}${point.x},${point.y}`)
+    .join(" ");
   const latest = anchors.at(-1)!;
   return (
     <svg className="today-performance" viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" aria-hidden="true">
-      <defs>
-        <linearGradient id="today-chart-fill" x1="0" x2="0" y1="0" y2="1">
-          <stop className="today-chart-fill-start" offset="0" />
-          <stop className="today-chart-fill-end" offset="1" />
-        </linearGradient>
-      </defs>
-      <line className="today-chart-grid" x1="0" x2={width} y1="42" y2="42" />
-      <line className="today-chart-grid" x1="0" x2={width} y1="86" y2="86" />
-      <line className="today-chart-grid" x1="0" x2={width} y1="130" y2="130" />
-      <path className="today-chart-area" d={area} />
+      <line className="today-chart-grid" x1="0" x2={width} y1="20" y2="20" />
+      <line className="today-chart-grid" x1="0" x2={width} y1="85" y2="85" />
+      <line className="today-chart-grid" x1="0" x2={width} y1="150" y2="150" />
       <path className="today-chart-line" d={line} pathLength="1" />
-      <line className="today-chart-guide" x1={latest.x} x2={latest.x} y1={latest.y} y2={height} />
-      <circle className="today-chart-halo" cx={latest.x} cy={latest.y} r="9" />
       <circle className="today-chart-dot" cx={latest.x} cy={latest.y} r="3.5" />
     </svg>
   );
@@ -1883,7 +968,8 @@ function dailyNarrative(focuses: Focus[], answers: boolean[]) {
 
 function rankForChecks(checks: DailyCheck[]) {
   const submitted = checks.filter((check) => check.status === "submitted");
-  if (submitted.length < 3) return { label: "Unranked", next: "3 Checks für deine Einstufung", progress: submitted.length / 3 * 100 };
+  if (!submitted.length) return { label: "Noch keine Auswertung", next: "Deine Einstufung beginnt mit dem ersten Check", progress: 0 };
+  if (submitted.length < 3) return { label: "Noch ohne Rang", next: "3 Checks für deine Einstufung", progress: submitted.length / 3 * 100 };
   const average = checks.length
     ? checks.reduce((sum, check) => sum + (check.status === "submitted" ? check.score : 0), 0) / checks.length
     : 0;
@@ -1891,141 +977,32 @@ function rankForChecks(checks: DailyCheck[]) {
   if (average >= 74) return { label: "Ascendant", next: `${Math.ceil(88 - average)} Punkte bis Apex`, progress: average / 88 * 100 };
   if (average >= 58) return { label: "Disciplined", next: `${Math.ceil(74 - average)} Punkte bis Ascendant`, progress: average / 74 * 100 };
   if (average >= 38) return { label: "Initiate", next: `${Math.ceil(58 - average)} Punkte bis Disciplined`, progress: average / 58 * 100 };
-  return { label: "Unranked", next: `${Math.ceil(38 - average)} Punkte bis Initiate`, progress: average / 38 * 100 };
+  return { label: "Noch ohne Rang", next: `${Math.ceil(38 - average)} Punkte bis Initiate`, progress: average / 38 * 100 };
 }
 
-function sevenDayTrend(checks: DailyCheck[]) {
-  const scores = checks.map((check) => check.status === "submitted" ? check.score : 0);
-  const latest = scores.slice(-7);
-  const previous = scores.slice(-14, -7);
-  if (!latest.length || !previous.length) return null;
-  const average = (values: number[]) => values.reduce((sum, value) => sum + value, 0) / values.length;
-  return Math.round(average(latest) - average(previous));
-}
-
-const APP_TOUR_STEPS: Array<{
-  target: string;
-  tab: AppTab;
+function ContextHelp({
+  eyebrow,
+  title,
+  copy,
+  action,
+  onAction,
+  onDismiss,
+}: {
+  eyebrow: string;
   title: string;
   copy: string;
-}> = [
-  {
-    target: "today-hero",
-    tab: "today",
-    title: "Dein Tagesstatus",
-    copy: "Tag, verbleibende Strecke und deine aktuellen Streaks auf einen Blick.",
-  },
-  {
-    target: "focus-deck",
-    tab: "today",
-    title: "Deine drei Linien",
-    copy: "Wische durch deine Fokusse. Jede Karte zeigt, was heute eindeutig zählt.",
-  },
-  {
-    target: "daily-check",
-    tab: "today",
-    title: "Dein Daily Check",
-    copy: "Er öffnet zu deiner Uhrzeit und schließt um 00:00 Uhr.",
-  },
-  {
-    target: "story-studio",
-    tab: "today",
-    title: "Story Studio",
-    copy: "Lege deinen Fortschritt auf ein eigenes Bild oder einen Video-Clip.",
-  },
-  {
-    target: "tab-progress",
-    tab: "today",
-    title: "Deine Fortschrittszentrale",
-    copy: "Chart, 30-Tage-Raster, Mirror und später dein Rang leben hier.",
-  },
-  {
-    target: "profile",
-    tab: "today",
-    title: "Dein Profil",
-    copy: "Reserviere deinen Username, setze dein Bild und verwalte deinen Rhythmus.",
-  },
-];
-
-function AppTour({
-  active,
-  onComplete,
-  onTabChange,
-}: {
-  active: boolean;
-  onComplete: () => void;
-  onTabChange: (tab: AppTab) => void;
+  action?: string;
+  onAction?: () => void;
+  onDismiss: () => void;
 }) {
-  const [stepIndex, setStepIndex] = useState(0);
-  const [rect, setRect] = useState<DOMRect | null>(null);
-  const step = APP_TOUR_STEPS[stepIndex];
-
-  useEffect(() => {
-    if (!active) return;
-    onTabChange(step.tab);
-    let frame = 0;
-    const timer = window.setTimeout(() => {
-      const target = document.querySelector<HTMLElement>(`[data-tour="${step.target}"]`);
-      if (!target) return;
-      target.scrollIntoView({ behavior: "smooth", block: "center" });
-      frame = window.requestAnimationFrame(() => {
-        frame = window.requestAnimationFrame(() => setRect(target.getBoundingClientRect()));
-      });
-    }, 90);
-    const updateRect = () => {
-      const target = document.querySelector<HTMLElement>(`[data-tour="${step.target}"]`);
-      if (target) setRect(target.getBoundingClientRect());
-    };
-    window.addEventListener("resize", updateRect);
-    window.addEventListener("scroll", updateRect, true);
-    return () => {
-      window.clearTimeout(timer);
-      window.cancelAnimationFrame(frame);
-      window.removeEventListener("resize", updateRect);
-      window.removeEventListener("scroll", updateRect, true);
-    };
-  }, [active, onTabChange, step]);
-
-  if (!active || !rect) return null;
-  const cardHeight = 205;
-  const cardTop =
-    rect.bottom + cardHeight + 18 < window.innerHeight
-      ? rect.bottom + 12
-      : Math.max(14, rect.top - cardHeight - 12);
-
-  const next = () => {
-    if (stepIndex === APP_TOUR_STEPS.length - 1) onComplete();
-    else {
-      setRect(null);
-      setStepIndex((current) => current + 1);
-    }
-  };
-
   return (
-    <div className="app-tour" role="dialog" aria-modal="true" aria-label="ASAS App-Tutorial">
-      <div className="tour-shield" />
-      <div
-        className="tour-spotlight"
-        style={{
-          height: rect.height + 12,
-          left: Math.max(8, rect.left - 6),
-          top: rect.top - 6,
-          width: Math.min(window.innerWidth - 16, rect.width + 12),
-        }}
-      />
-      <section className="tour-card" style={{ top: cardTop }}>
-        <header>
-          <span>{stepIndex + 1} / {APP_TOUR_STEPS.length}</span>
-          <button onClick={onComplete}>Überspringen</button>
-        </header>
-        <h2>{step.title}</h2>
-        <p>{step.copy}</p>
-        <button className="tour-next" onClick={next}>
-          {stepIndex === APP_TOUR_STEPS.length - 1 ? "App öffnen" : "Weiter"}
-          <i aria-hidden="true">→</i>
-        </button>
-      </section>
-    </div>
+    <aside className="context-help">
+      <button className="context-help-close" aria-label="Hinweis schließen" onClick={onDismiss}>×</button>
+      <span>{eyebrow}</span>
+      <strong>{title}</strong>
+      <p>{copy}</p>
+      {action && onAction && <button className="context-help-action" onClick={onAction}>{action}</button>}
+    </aside>
   );
 }
 
@@ -2035,14 +1012,23 @@ function TodayView({
   onOpenCheck,
   onShare,
   canShare,
+  showCycleStartedHelp,
+  onDismissCycleStartedHelp,
+  showStoryHelp,
+  onDismissStoryHelp,
 }: {
   state: AppState;
   now: Date;
   onOpenCheck: () => void;
   onShare: () => void;
   canShare: boolean;
+  showCycleStartedHelp: boolean;
+  onDismissCycleStartedHelp: () => void;
+  showStoryHelp: boolean;
+  onDismissStoryHelp: () => void;
 }) {
   const [openFocus, setOpenFocus] = useState<string | null>(null);
+  const focusSystemRef = useRef<HTMLElement>(null);
   const cycle = state.cycle!;
   const today = dateKeyLocal(now);
   const rawDay = cycleDayFor(cycle.startDay, today);
@@ -2061,6 +1047,7 @@ function TodayView({
   const submittedScores = state.checks
     .filter((check) => check.status === "submitted")
     .map((check) => check.score);
+  const hasSubmittedCheck = submittedScores.length > 0;
   const cycleAverage = submittedScores.length
     ? Math.round(submittedScores.reduce((sum, score) => sum + score, 0) / submittedScores.length)
     : 0;
@@ -2114,8 +1101,22 @@ function TodayView({
     .find((check) => check.status === "missed");
 
   return (
-    <div className="view-stack">
-      <section className="today-hero" data-tour="today-hero">
+    <div className="view-stack today-view">
+      {showCycleStartedHelp && (
+        <ContextHelp
+          eyebrow="ERSTER TAG"
+          title="Dein Zyklus läuft."
+          copy={`Heute zählt nur, deine drei Tagesregeln umzusetzen. Dein Daily Check öffnet um ${cycle.checkTime} Uhr.`}
+          action="Meine Tagesregeln ansehen"
+          onAction={() => {
+            setOpenFocus(cycle.focuses[0]?.id ?? null);
+            onDismissCycleStartedHelp();
+            window.requestAnimationFrame(() => focusSystemRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }));
+          }}
+          onDismiss={onDismissCycleStartedHelp}
+        />
+      )}
+      <section className="today-hero">
         <CyclePerformanceBackdrop checks={state.checks} />
         <header className="today-hero-header">
           <span><i /> ZYKLUS 01</span>
@@ -2125,11 +1126,19 @@ function TodayView({
             <small>/ 30</small>
           </time>
         </header>
-        <div className="today-performance-value">
-          <span>PERFORMANCE</span>
-          <div><strong>{animatedPerformance}</strong><em>%</em></div>
-          <p><i /> HEUTE · {existing?.status === "submitted" ? resultForScore(existing.score) : "Linie halten"}</p>
-        </div>
+        {hasSubmittedCheck ? (
+          <div className="today-performance-value">
+            <span>PERFORMANCE</span>
+            <div><strong>{animatedPerformance}</strong><em>%</em></div>
+            <p><i /> HEUTE · {existing?.status === "submitted" ? resultForScore(existing.score) : "Linie halten"}</p>
+          </div>
+        ) : (
+          <div className="today-performance-value today-performance-empty">
+            <span>PERFORMANCE</span>
+            <strong>Noch keine Auswertung</strong>
+            <p>Dein erster Datenpunkt entsteht heute Abend.</p>
+          </div>
+        )}
         <div className="today-metrics">
           <article>
             <i className="metric-flame" aria-hidden="true"><b /></i>
@@ -2152,7 +1161,7 @@ function TodayView({
         </div>
       </section>
 
-      <section className="today-focus-system" data-tour="focus-deck">
+      <section className="today-focus-system" ref={focusSystemRef}>
         <header className="section-heading">
           <p>DEINE DREI LINIEN</p>
           <span>Heute</span>
@@ -2192,12 +1201,12 @@ function TodayView({
         <article>
           <span>RANG</span>
           <strong>{rank.label}</strong>
-          <i aria-hidden="true">↑</i>
+          <i aria-hidden="true">{hasSubmittedCheck ? "↑" : "—"}</i>
         </article>
       </section>
 
       <section className="cockpit-actions" aria-label="Schnellaktionen">
-        <button data-tour="story-studio" disabled={!canShare} onClick={onShare}>
+        <button disabled={!canShare} onClick={onShare}>
           <span className="cockpit-action-icon" aria-hidden="true">
             <svg viewBox="0 0 24 24">
               <rect x="3.5" y="5" width="12.5" height="14" rx="3" />
@@ -2212,6 +1221,19 @@ function TodayView({
           <i aria-hidden="true">›</i>
         </button>
       </section>
+      {canShare && showStoryHelp && (
+        <ContextHelp
+          eyebrow="SHARE STUDIO"
+          title="Dein erstes Ergebnis ist bereit."
+          copy="Erstelle daraus ein transparentes Premium-Overlay für deine Story."
+          action="Share Studio öffnen"
+          onAction={() => {
+            onDismissStoryHelp();
+            onShare();
+          }}
+          onDismiss={onDismissStoryHelp}
+        />
+      )}
 
       {latestMissed && latestMissed.day === addDays(today, -1) && (
         <div className="missed-notice">
@@ -2232,7 +1254,7 @@ function TodayView({
         </section>
       )}
 
-      <section className="check-action-card" data-tour="daily-check">
+      <section className="check-action-card">
         <div>
           <p>DAILY CHECK</p>
           <span>
@@ -2251,26 +1273,31 @@ function TodayView({
   );
 }
 
-function CycleView({ cycle }: { cycle: Cycle }) {
+function CycleView({ cycle, now }: { cycle: Cycle; now: Date }) {
+  const day = Math.max(1, Math.min(CYCLE_LENGTH, cycleDayFor(cycle.startDay, dateKeyLocal(now))));
+  const remaining = Math.max(0, CYCLE_LENGTH - day);
   return (
-    <div className="view-stack cycle-view-v2">
+    <div className="view-stack cycle-view">
       <section className="page-intro cycle-title-block">
-        <p className="eyebrow">DEIN 30-TAGE-ZYKLUS</p>
-        <h1>Ein System.<br />Drei Kräfte.</h1>
-        <p>
-          {formatDay(cycle.startDay)} — {formatDay(cycle.endDay)}
-        </p>
+        <p className="eyebrow">Zyklus 01</p>
+        <div className="cycle-title-row">
+          <h1>Dein Zyklus</h1>
+          <strong>Tag {day} / 30</strong>
+        </div>
+        <div className="cycle-progress" aria-label={`Zyklustag ${day} von 30`}>
+          <i style={{ width: `${(day / CYCLE_LENGTH) * 100}%` }} />
+        </div>
+        <p>{formatDay(cycle.startDay)} — {formatDay(cycle.endDay)}</p>
       </section>
       <section className="active-frame-card cycle-manifesto">
-        <div className="frame-symbol">◇</div>
         <div>
-          <span>RAHMENIMPULS</span>
+          <span>Rahmenimpuls</span>
           <h2>{cycle.frameImpulse.title}</h2>
           <p>{cycle.frameImpulse.summary}</p>
         </div>
+        <span className="frame-symbol" aria-hidden="true">01</span>
       </section>
       <section className="cycle-map" aria-label="Drei Fokusse des Zyklus">
-        <div className="cycle-spine" aria-hidden="true"><i /><i /><i /></div>
         {cycle.focuses.map((focus, index) => (
           <details className={`cycle-lane ${focus.kind}`} key={focus.id}>
             <summary>
@@ -2280,7 +1307,7 @@ function CycleView({ cycle }: { cycle: Cycle }) {
                 <h2>{focus.name}</h2>
                 <p>{focus.dailyCriterion}</p>
               </div>
-              <i aria-hidden="true">＋</i>
+              <i aria-hidden="true">+</i>
             </summary>
             <dl>
               <div><dt>Ausgangspunkt</dt><dd>{focus.startPoint}</dd></div>
@@ -2289,11 +1316,29 @@ function CycleView({ cycle }: { cycle: Cycle }) {
           </details>
         ))}
       </section>
+      <section className="cycle-milestone">
+        <span>Nächster Meilenstein</span>
+        <strong>{remaining === 0 ? "Mirror wird vorbereitet" : remaining === 1 ? "Noch 1 Tag bis zum Mirror" : `Noch ${remaining} Tage bis zum Mirror`}</strong>
+      </section>
     </div>
   );
 }
 
-function ProgressView({ state, now }: { state: AppState; now: Date }) {
+function ProgressView({
+  state,
+  now,
+  showProgressHelp,
+  onDismissProgressHelp,
+  showMirrorHelp,
+  onDismissMirrorHelp,
+}: {
+  state: AppState;
+  now: Date;
+  showProgressHelp: boolean;
+  onDismissProgressHelp: () => void;
+  showMirrorHelp: boolean;
+  onDismissMirrorHelp: () => void;
+}) {
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
   const cycle = state.cycle!;
   const mirror = calculateMirror(state.checks);
@@ -2302,38 +1347,64 @@ function ProgressView({ state, now }: { state: AppState; now: Date }) {
   const strongestFocus = cycle.focuses[mirror.strongestFocus];
   const weakestFocus = cycle.focuses[mirror.weakestFocus];
   const rank = rankForChecks(state.checks);
-  const trend = sevenDayTrend(state.checks);
   const selectedCheck = selectedDay ? checksByDay.get(selectedDay) : null;
   const selectedDayNumber = selectedDay
     ? Math.max(1, cycleDayFor(cycle.startDay, selectedDay))
     : null;
+  const submittedChecks = state.checks.filter((check) => check.status === "submitted");
+  const hasSubmittedCheck = submittedChecks.length > 0;
+  const streaks = calculateStreaks(state.checks);
+  const implementationPercent = hasSubmittedCheck
+    ? Math.round(submittedChecks.reduce((total, check) => total + check.score, 0) / submittedChecks.length)
+    : 0;
+  const currentCycleDay = Math.max(1, Math.min(CYCLE_LENGTH, cycleDayFor(cycle.startDay, dateKeyLocal(now))));
+  const mirrorIsNear = !mirrorUnlocked && CYCLE_LENGTH - currentCycleDay <= 3;
 
   return (
     <div className="view-stack">
       <section className="page-intro">
-        <p className="eyebrow">ZYKLUS · LIVE</p>
-        <h1>Fortschrittszentrale.</h1>
-        <p>Deine Umsetzung als klare Datenlage.</p>
+        <p className="eyebrow">Zyklus 01 · live</p>
+        <h1>Fortschritt</h1>
+        <p>Deine Daily Checks, verdichtet auf das Wesentliche.</p>
       </section>
-      <TrajectoryChart checks={state.checks} />
-      <section className="metric-grid">
-        <article>
-          <span>GESAMTUMSETZUNG</span>
-          <strong>{mirror.totalPercent}%</strong>
-        </article>
-        <article>
-          <span>KONSTANZ</span>
-          <strong>{mirror.consistencyPercent}%</strong>
-        </article>
-        <article className="trend-metric">
-          <span>7-TAGE-TREND</span>
-          <strong>{trend === null ? "—" : `${trend > 0 ? "+" : ""}${trend}%`}</strong>
-          <small>{trend === null ? "Nach 8 Tagen verfügbar" : trend >= 0 ? "Linie wird stärker" : "Linie unter Druck"}</small>
-        </article>
-      </section>
+      {!hasSubmittedCheck ? (
+        <section className="progress-empty-state">
+          <span>DEINE DATENLAGE</span>
+          <h2>Noch keine Auswertung</h2>
+          <p>Dein erster Datenpunkt entsteht heute Abend.</p>
+        </section>
+      ) : (
+        <>
+          {showProgressHelp && (
+            <ContextHelp
+              eyebrow="FORTSCHRITT"
+              title="Ab jetzt wird dein Muster sichtbar."
+              copy="Die Linie, das 30-Tage-Raster und deine Einstufung entstehen ausschließlich aus echten Daily Checks."
+              onDismiss={onDismissProgressHelp}
+            />
+          )}
+          <TrajectoryChart checks={state.checks} />
+          <section className="metric-grid">
+            <article>
+              <span>Umsetzung</span>
+              <strong>{implementationPercent}%</strong>
+            </article>
+            <article>
+              <span>Streak</span>
+              <strong>{streaks.checkIn.current}</strong>
+              <small>{streaks.checkIn.current === 1 ? "Tag" : "Tage"}</small>
+            </article>
+            <article>
+              <span>Checks</span>
+              <strong>{submittedChecks.length}</strong>
+              <small>abgegeben</small>
+            </article>
+          </section>
+        </>
+      )}
       <section className="calendar-card">
         <div className="section-heading">
-          <p>30-TAGE-RASTER</p>
+          <p>30 Tage</p>
           <span>{state.checks.length} erfasst</span>
         </div>
         <div className="day-grid">
@@ -2388,15 +1459,27 @@ function ProgressView({ state, now }: { state: AppState; now: Date }) {
           </div>
         )}
       </section>
-      <section className="rank-preview-card">
-        <div>
-          <span>RANG</span>
-          <strong>{rank.label}</strong>
-        </div>
-        <i>{rank.label === "Unranked" ? "—" : "↑"}</i>
-        <p>{rank.next}</p>
-        <div className="rank-progress"><i style={{ width: `${Math.min(100, rank.progress)}%` }} /></div>
-      </section>
+      {hasSubmittedCheck && (
+        <section className="rank-preview-card">
+          <div>
+            <span>RANG</span>
+            <strong>{rank.label}</strong>
+          </div>
+          <i>{rank.label === "Noch ohne Rang" ? "—" : "↑"}</i>
+          <p>{rank.next}</p>
+          <div className="rank-progress"><i style={{ width: `${Math.min(100, rank.progress)}%` }} /></div>
+        </section>
+      )}
+      {mirrorIsNear && showMirrorHelp && (
+        <ContextHelp
+          eyebrow="MIRROR"
+          title={currentCycleDay >= CYCLE_LENGTH
+            ? "Nach deinem letzten Daily Check wird der Mirror freigeschaltet."
+            : `Noch ${formatDays(CYCLE_LENGTH - currentCycleDay)} bis zu deinem vollständigen Muster.`}
+          copy="Der Mirror verdichtet deine stärkste Linie, deinen größten Hebel und deine echte Konstanz."
+          onDismiss={onDismissMirrorHelp}
+        />
+      )}
       {mirrorUnlocked ? (
         <section className="mirror-report">
           <header>
@@ -2464,12 +1547,12 @@ function ProfileView({
   state,
   update,
   onReset,
-  onRestartTour,
+  onRestartHelp,
 }: {
   state: AppState;
   update: (recipe: (current: AppState) => AppState) => void;
   onReset: () => void;
-  onRestartTour: () => void;
+  onRestartHelp: () => void;
 }) {
   const cycle = state.cycle!;
   const profile = state.profile ?? EMPTY_PROFILE;
@@ -2477,6 +1560,9 @@ function ProfileView({
   const [profileStatus, setProfileStatus] = useState<"idle" | "loading" | "saving" | "saved">("loading");
   const [profileError, setProfileError] = useState("");
   const [avatarPreview, setAvatarPreview] = useState("");
+  const [notificationStatus, setNotificationStatus] = useState<NotificationPermission | "unsupported">(
+    () => typeof window !== "undefined" && "Notification" in window ? Notification.permission : "unsupported",
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -2557,6 +1643,19 @@ function ProfileView({
       setProfileError(error instanceof Error ? error.message : "Profilbild konnte nicht gespeichert werden.");
       setProfileStatus("idle");
     }
+  };
+
+  const requestNotifications = async () => {
+    if (!("Notification" in window)) {
+      setNotificationStatus("unsupported");
+      return;
+    }
+    const permission = await Notification.requestPermission();
+    setNotificationStatus(permission);
+    update((current) => ({
+      ...current,
+      draft: { ...current.draft, notificationPermission: permission },
+    }));
   };
 
   const setDemoNow = (iso: string) =>
@@ -2668,20 +1767,29 @@ function ProfileView({
         </article>
       </section>
 
-      <section className="settings-card tutorial-replay-card theme-settings-card">
-        <div>
-          <span>APP-DESIGN</span>
-          <strong>Farbe und Material wählen</strong>
-        </div>
-        <ThemeSwitcher />
-      </section>
-
       <section className="settings-card tutorial-replay-card">
         <div>
-          <span>APP-TUTORIAL</span>
-          <strong>Funktionen erneut zeigen</strong>
+          <span>SO FUNKTIONIERT ASAS</span>
+          <strong>Kontext-Hinweise erneut zeigen</strong>
         </div>
-        <button onClick={onRestartTour}>Starten</button>
+        <button onClick={onRestartHelp}>Aktivieren</button>
+      </section>
+
+      <section className="settings-card notification-settings-card">
+        <div>
+          <span>DAILY-CHECK-ERINNERUNG</span>
+          <strong>{notificationStatus === "granted" ? `Aktiv · ${cycle.checkTime} Uhr` : "Auf diesem Gerät verwalten"}</strong>
+          <small>ASAS fragt nur nach deiner ausdrücklichen Zustimmung.</small>
+        </div>
+        {notificationStatus === "granted" ? (
+          <span className="settings-status">Aktiv</span>
+        ) : notificationStatus === "denied" ? (
+          <span className="settings-status">Im Browser blockiert</span>
+        ) : notificationStatus === "unsupported" ? (
+          <span className="settings-status">Nicht unterstützt</span>
+        ) : (
+          <button onClick={requestNotifications}>Aktivieren</button>
+        )}
       </section>
 
       <section className="demo-panel">
@@ -2765,24 +1873,8 @@ export default function AsasApp() {
   );
 
   useEffect(() => {
-    document.documentElement.dataset.asasTheme = storedTheme();
-  }, []);
-
-  useEffect(() => {
-    loadState<Partial<AppState>>()
-      .then((saved) => {
-        if (saved?.version === 2) {
-          setState((current) => ({
-            ...current,
-            ...saved,
-            profile: saved.profile ?? current.profile,
-            appTourCompleted: saved.appTourCompleted ?? false,
-            checks: saved.checks ?? current.checks,
-            draft: saved.draft ?? current.draft,
-            cycle: saved.cycle ?? current.cycle,
-          }));
-        }
-      })
+    loadState<Record<string, unknown>>()
+      .then((saved) => setState((current) => migrateAppState(saved, current)))
       .finally(() => setHydrated(true));
 
     if ("serviceWorker" in navigator) {
@@ -2875,7 +1967,13 @@ export default function AsasApp() {
       status: "active",
       cycle,
       checks: [],
-      appTourCompleted: false,
+      help: {
+        cycleStarted: false,
+        dailyCheck: false,
+        progress: false,
+        story: false,
+        mirror: false,
+      },
       demo: { enabled: false, nowIso: new Date().toISOString() },
     }));
   };
@@ -2919,7 +2017,7 @@ export default function AsasApp() {
   }
 
   if (state.status === "onboarding" || !state.cycle) {
-    return <OnboardingV2 state={state} update={update} onStart={startCycle} />;
+    return <Onboarding state={state} update={update} onStart={startCycle} />;
   }
 
   const today = dateKeyLocal(now);
@@ -2932,6 +2030,9 @@ export default function AsasApp() {
   );
   const streaks = calculateStreaks(visibleChecks);
   const currentRank = rankForChecks(visibleChecks);
+  const hasSubmittedCheck = visibleChecks.some((check) => check.status === "submitted");
+  const dismissHelp = (key: keyof ContextHelpState) =>
+    update((current) => ({ ...current, help: { ...current.help, [key]: true } }));
 
   const navigateToTab = (nextTab: AppTab) => {
     if (nextTab === tab) return;
@@ -2943,6 +2044,7 @@ export default function AsasApp() {
         : "backward",
     );
     setTab(nextTab);
+    window.requestAnimationFrame(() => window.scrollTo({ top: 0, behavior: "auto" }));
   };
 
   const handleSwipeStart = (event: React.TouchEvent<HTMLElement>) => {
@@ -2976,7 +2078,7 @@ export default function AsasApp() {
           <img className="header-wordmark" src="/asas-wordmark-white.png" alt="ASAS" />
         </button>
         <div className="app-header-actions">
-          <span className="rank-chip">{currentRank.label}</span>
+          <span className="rank-chip">{hasSubmittedCheck ? currentRank.label : "Auswertung folgt"}</span>
           <button
             aria-label="Story Studio öffnen"
             className="story-trigger"
@@ -2991,7 +2093,6 @@ export default function AsasApp() {
           <button
             aria-label="Profil und Einstellungen"
             className={tab === "profile" ? "profile-trigger active" : "profile-trigger"}
-            data-tour="profile"
             onClick={() => navigateToTab("profile")}
           >
             {state.profile?.avatarUrl ? (
@@ -3018,17 +2119,39 @@ export default function AsasApp() {
             onOpenCheck={() => setCheckOpen(true)}
             onShare={() => setShareOpen(true)}
             canShare={Boolean(latestCheck)}
+            showCycleStartedHelp={!state.help.cycleStarted}
+            onDismissCycleStartedHelp={() => dismissHelp("cycleStarted")}
+            showStoryHelp={Boolean(latestCheck) && !state.help.story}
+            onDismissStoryHelp={() => dismissHelp("story")}
           />
         )}
-        {tab === "cycle" && <CycleView cycle={state.cycle} />}
-        {tab === "progress" && <ProgressView state={visibleState} now={now} />}
+        {tab === "cycle" && <CycleView cycle={state.cycle} now={now} />}
+        {tab === "progress" && (
+          <ProgressView
+            state={visibleState}
+            now={now}
+            showProgressHelp={hasSubmittedCheck && !state.help.progress}
+            onDismissProgressHelp={() => dismissHelp("progress")}
+            showMirrorHelp={!state.help.mirror}
+            onDismissMirrorHelp={() => dismissHelp("mirror")}
+          />
+        )}
         {tab === "profile" && (
           <ProfileView
             state={state}
             update={update}
             onReset={() => setResetOpen(true)}
-            onRestartTour={() => {
-              update((current) => ({ ...current, appTourCompleted: false }));
+            onRestartHelp={() => {
+              update((current) => ({
+                ...current,
+                help: {
+                  cycleStarted: false,
+                  dailyCheck: false,
+                  progress: false,
+                  story: false,
+                  mirror: false,
+                },
+              }));
               navigateToTab("today");
             }}
           />
@@ -3041,17 +2164,9 @@ export default function AsasApp() {
         onTouchEnd={handleSwipeEnd}
         onTouchStart={handleSwipeStart}
       >
-        <span
-          aria-hidden="true"
-          className={`nav-glider ${tab === "profile" ? "hidden" : ""}`}
-          style={{
-            "--nav-index": Math.max(0, PRIMARY_TABS.findIndex(({ id }) => id === tab)),
-          } as React.CSSProperties}
-        />
         {PRIMARY_TABS.map(({ id, label }) => (
           <button
             className={tab === id ? "active" : ""}
-            data-tour={`tab-${id}`}
             key={id}
             onClick={() => navigateToTab(id)}
           >
@@ -3064,6 +2179,8 @@ export default function AsasApp() {
         <DailyCheckFlow
           focuses={state.cycle.focuses}
           day={dateKeyLocal(now)}
+          showHelp={!state.help.dailyCheck}
+          onDismissHelp={() => dismissHelp("dailyCheck")}
           onClose={() => setCheckOpen(false)}
           onSubmit={submitCheck}
         />
@@ -3094,11 +2211,6 @@ export default function AsasApp() {
           </section>
         </div>
       )}
-      <AppTour
-        active={!state.appTourCompleted && !checkOpen && !shareOpen && !resetOpen}
-        onComplete={() => update((current) => ({ ...current, appTourCompleted: true }))}
-        onTabChange={setTab}
-      />
     </main>
   );
 }

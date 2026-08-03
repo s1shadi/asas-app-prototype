@@ -130,11 +130,7 @@ const drawCover = (
     height,
   );
 
-  const shade = context.createLinearGradient(0, 0, 0, CANVAS_HEIGHT);
-  shade.addColorStop(0, "rgba(3, 4, 6, .12)");
-  shade.addColorStop(0.52, "rgba(3, 4, 6, .22)");
-  shade.addColorStop(1, "rgba(3, 4, 6, .58)");
-  context.fillStyle = shade;
+  context.fillStyle = "rgba(3, 4, 6, .28)";
   context.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
 };
 
@@ -154,6 +150,10 @@ export function StoryStudio({
   const [placement, setPlacement] = useState<Placement>(DEFAULT_PLACEMENT);
   const [media, setMedia] = useState<MediaState | null>(null);
   const [rendered, setRendered] = useState<RenderedState | null>(null);
+  const [overlayDownload, setOverlayDownload] = useState<{
+    filename: string;
+    url: string;
+  } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [mediaReady, setMediaReady] = useState(0);
@@ -214,6 +214,13 @@ export function StoryStudio({
     [rendered],
   );
 
+  useEffect(
+    () => () => {
+      if (overlayDownload) URL.revokeObjectURL(overlayDownload.url);
+    },
+    [overlayDownload],
+  );
+
   const drawWordmark = useCallback(
     (context: CanvasRenderingContext2D, x: number, y: number, width = 220) => {
       const wordmark = wordmarkRef.current;
@@ -259,7 +266,7 @@ export function StoryStudio({
       context.beginPath();
       context.moveTo(box.x + inset, lineY);
       context.lineTo(box.x + box.width - inset, lineY);
-      context.strokeStyle = "rgba(130, 168, 255, .55)";
+      context.strokeStyle = "rgba(255, 255, 255, .34)";
       context.lineWidth = 2 * box.scale;
       context.stroke();
       if (username) {
@@ -278,13 +285,9 @@ export function StoryStudio({
       const inset = 48 * scale;
       drawHeader(context, box, `TAG ${String(cycleDay).padStart(2, "0")} / 30`);
 
-      context.save();
-      context.shadowColor = "rgba(64, 116, 255, .55)";
-      context.shadowBlur = 32 * scale;
       context.fillStyle = "#f8faff";
       context.font = `${800 * scale} ${112 * scale}px Arial, sans-serif`;
       context.fillText(String(check.score), box.x + inset, box.y + 300 * scale);
-      context.restore();
       context.fillStyle = "rgba(230, 237, 255, .76)";
       context.font = `${700 * scale} ${28 * scale}px Arial, sans-serif`;
       context.fillText("DAILY SCORE  /  100", box.x + inset + 6 * scale, box.y + 344 * scale);
@@ -315,18 +318,6 @@ export function StoryStudio({
           : chartX + (index / (scores.length - 1)) * chartWidth,
         y: chartY + chartHeight - (score / 100) * chartHeight,
       }));
-      if (points.length > 1) {
-        const area = context.createLinearGradient(0, chartY, 0, chartY + chartHeight);
-        area.addColorStop(0, "rgba(241, 244, 248, .30)");
-        area.addColorStop(1, "rgba(241, 244, 248, 0)");
-        context.beginPath();
-        context.moveTo(points[0].x, chartY + chartHeight);
-        points.forEach((point) => context.lineTo(point.x, point.y));
-        context.lineTo(points.at(-1)!.x, chartY + chartHeight);
-        context.closePath();
-        context.fillStyle = area;
-        context.fill();
-      }
       context.beginPath();
       points.forEach((point, index) => {
         if (index === 0) context.moveTo(point.x, point.y);
@@ -393,13 +384,9 @@ export function StoryStudio({
       context.fillText(`${check.score}%`, ringX, ringY + 20 * scale);
       context.textAlign = "left";
 
-      context.save();
-      context.shadowColor = "rgba(64, 116, 255, .55)";
-      context.shadowBlur = 28 * scale;
       context.fillStyle = "#f8faff";
       context.font = `${800 * scale} ${56 * scale}px Arial, sans-serif`;
       context.fillText("RANK DROP", box.x + 320 * scale, box.y + 285 * scale);
-      context.restore();
       context.fillStyle = "rgba(244, 245, 247, .5)";
       context.font = `${550 * scale} ${25 * scale}px Arial, sans-serif`;
       context.fillText(
@@ -426,13 +413,9 @@ export function StoryStudio({
       const inset = 48 * scale;
       drawHeader(context, box, `ZYKLUS · TAG ${String(cycleDay).padStart(2, "0")}`);
 
-      context.save();
-      context.shadowColor = "rgba(64, 116, 255, .5)";
-      context.shadowBlur = 30 * scale;
       context.fillStyle = "#f8faff";
       context.font = `${800 * scale} ${62 * scale}px Arial, sans-serif`;
       context.fillText("MIRROR RESULT", box.x + inset, box.y + 230 * scale);
-      context.restore();
       context.fillStyle = "rgba(231, 238, 255, .62)";
       context.font = `${650 * scale} ${24 * scale}px Arial, sans-serif`;
       context.fillText(`${average(submittedChecks.map((item) => item.score))}% GESAMTUMSETZUNG`, box.x + inset, box.y + 275 * scale);
@@ -487,10 +470,7 @@ export function StoryStudio({
       context.clearRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
       drawCover(context, source);
       if (!media) {
-        const background = context.createLinearGradient(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
-        background.addColorStop(0, "#181b22");
-        background.addColorStop(1, "#07080a");
-        context.fillStyle = background;
+        context.fillStyle = "#101216";
         context.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
       }
       if (layout === "trajectory") drawTrajectory(context);
@@ -707,6 +687,36 @@ export function StoryStudio({
     }
   };
 
+  const saveTransparentOverlay = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      const { canvas, context } = createCanvas();
+      context.clearRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+      if (layout === "trajectory") drawTrajectory(context);
+      else if (layout === "today") drawToday(context);
+      else drawRhythm(context);
+      const blob = await new Promise<Blob | null>((resolve) =>
+        canvas.toBlob(resolve, "image/png", 1),
+      );
+      if (!blob) throw new Error("Das transparente Overlay konnte nicht erstellt werden.");
+      if (overlayDownload) URL.revokeObjectURL(overlayDownload.url);
+      const url = URL.createObjectURL(blob);
+      const filename = `asas-overlay-tag-${cycleDay}.png`;
+      setOverlayDownload({ filename, url });
+      const download = document.createElement("a");
+      download.href = url;
+      download.download = filename;
+      document.body.append(download);
+      download.click();
+      download.remove();
+    } catch (nextError) {
+      setError(nextError instanceof Error ? nextError.message : "Overlay konnte nicht gespeichert werden.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const share = async () => {
     if (!rendered) return;
     const file = new File(
@@ -714,7 +724,10 @@ export function StoryStudio({
       `asas-tag-${cycleDay}.${rendered.extension}`,
       { type: rendered.blob.type },
     );
-    if (navigator.share && navigator.canShare?.({ files: [file] })) {
+    if (
+      typeof navigator.share === "function" &&
+      navigator.canShare?.({ files: [file] })
+    ) {
       await navigator.share({ files: [file], title: `ASAS · Tag ${cycleDay}` });
     }
   };
@@ -779,7 +792,6 @@ export function StoryStudio({
               onLoadedData={() => setMediaReady((value) => value + 1)}
             />
           )}
-          <div className="story-stage-shade" aria-hidden="true" />
           <div
             className={`story-overlay-editor ${media ? "enabled" : ""}`}
             style={{
@@ -811,7 +823,6 @@ export function StoryStudio({
               ↘
             </button>
           </div>
-          {!media && <p className="story-stage-empty">Wähle dein Foto oder Video.</p>}
         </div>
 
         <div className="story-editor-controls">
@@ -831,13 +842,23 @@ export function StoryStudio({
           <button onClick={() => setPlacement(DEFAULT_PLACEMENT)}>Zurücksetzen</button>
         </div>
 
-        <button className="story-export-button" disabled={!media || busy} onClick={generate}>
-          {busy
-            ? "Wird erstellt …"
-            : media?.kind === "video"
-              ? "Story-Video erstellen"
-              : "Story-Bild erstellen"}
-        </button>
+        <div className="story-export-actions">
+          <button className="story-export-button" disabled={!media || busy} onClick={generate}>
+            {busy
+              ? "Wird erstellt …"
+              : media?.kind === "video"
+                ? "Story-Video erstellen"
+                : "Story-Bild erstellen"}
+          </button>
+          <button className="story-overlay-export-button" disabled={busy} onClick={saveTransparentOverlay}>
+            Overlay als PNG speichern
+          </button>
+          {overlayDownload && (
+            <a className="story-overlay-ready" href={overlayDownload.url} download={overlayDownload.filename}>
+              Transparentes PNG erneut laden
+            </a>
+          )}
+        </div>
         <p className="story-privacy">Transparente Overlays. Keine Boxen. Fokusnamen bleiben privat.</p>
         {error && <p className="share-error" role="alert">{error}</p>}
 

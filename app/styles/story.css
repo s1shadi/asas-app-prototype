@@ -1,0 +1,294 @@
+.story-studio-v2 {
+  padding-bottom: calc(24px + env(safe-area-inset-bottom));
+}
+
+.story-studio-header {
+  position: sticky;
+  z-index: 5;
+  top: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 76px;
+  padding: 14px var(--asas-page-pad);
+  border-bottom: 1px solid var(--asas-border);
+  background: rgba(16, 18, 22, 0.96);
+  backdrop-filter: blur(18px);
+}
+
+.story-studio-header > div {
+  display: grid;
+  gap: 2px;
+}
+
+.story-studio-header span {
+  color: var(--asas-text-tertiary);
+  font-size: 10px;
+}
+
+.story-studio-header h2 {
+  font-size: 19px;
+}
+
+.story-studio-header button {
+  width: 44px;
+  height: 44px;
+  flex: 0 0 auto;
+  background: transparent;
+  color: var(--asas-text-secondary);
+  font-size: 22px;
+}
+
+.story-source-button {
+  position: relative;
+  display: grid;
+  gap: 2px;
+  min-height: 64px;
+  margin: 16px var(--asas-page-pad) 0;
+  align-content: center;
+  padding: 0 16px;
+  border: 1px solid var(--asas-border-strong);
+  border-radius: var(--asas-radius-md);
+  background: var(--asas-surface-2);
+  cursor: pointer;
+}
+
+.story-source-button span {
+  font-weight: 620;
+}
+
+.story-source-button small {
+  overflow: hidden;
+  color: var(--asas-text-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.story-layout-picker {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 16px var(--asas-page-pad);
+}
+
+.story-layout-picker button {
+  display: grid;
+  min-height: 62px;
+  align-content: center;
+  justify-items: start;
+  padding: 10px;
+  border: 1px solid var(--asas-border);
+  border-radius: var(--asas-radius-sm);
+  background: transparent;
+  text-align: left;
+}
+
+.story-layout-picker button i {
+  display: none;
+}
+
+.story-layout-picker button strong {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.story-layout-picker button span {
+  color: var(--asas-text-tertiary);
+  font-size: 10px;
+}
+
+.story-layout-picker button.active {
+  border-color: var(--asas-accent);
+  background: var(--asas-accent-soft);
+}
+
+.story-stage {
+  position: relative;
+  width: min(calc(100% - var(--asas-page-pad) * 2), 340px);
+  aspect-ratio: 9 / 16;
+  margin: 0 auto;
+  overflow: hidden;
+  border: 1px solid var(--asas-border-strong);
+  border-radius: var(--asas-radius-lg);
+  background: var(--asas-bg);
+  touch-action: none;
+}
+
+.story-stage canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.story-hidden-media {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.story-overlay-editor {
+  position: absolute;
+  z-index: 3;
+  display: none;
+  aspect-ratio: 1.28;
+  transform: translate(-50%, -50%);
+  border: 1px dashed rgba(255, 255, 255, 0.54);
+  color: var(--asas-text-secondary);
+  cursor: move;
+  touch-action: none;
+}
+
+.story-overlay-editor.enabled {
+  display: block;
+}
+
+.story-overlay-editor > span {
+  position: absolute;
+  top: -24px;
+  left: 0;
+  font-size: 9px;
+}
+
+.story-resize-handle {
+  position: absolute;
+  right: -18px;
+  bottom: -18px;
+  display: grid;
+  width: 36px;
+  height: 36px;
+  place-items: center;
+  border: 1px solid var(--asas-border-strong);
+  border-radius: 50%;
+  background: var(--asas-surface-2);
+  color: var(--asas-text-secondary);
+}
+
+.story-editor-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 16px;
+  margin: 16px var(--asas-page-pad) 0;
+}
+
+.story-editor-controls label {
+  display: grid;
+  gap: 8px;
+}
+
+.story-editor-controls label span {
+  color: var(--asas-text-tertiary);
+  font-size: 10px;
+}
+
+.story-editor-controls input[type="range"] {
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  accent-color: var(--asas-accent);
+}
+
+.story-editor-controls button {
+  min-height: 44px;
+  padding: 0;
+  background: transparent;
+  color: var(--asas-text-secondary);
+  font-size: 12px;
+}
+
+.story-export-actions {
+  display: grid;
+  gap: 8px;
+  margin: 16px var(--asas-page-pad) 0;
+}
+
+.story-export-actions .story-export-button {
+  width: 100%;
+  margin: 0;
+}
+
+.story-overlay-export-button {
+  min-height: 48px;
+  border: 1px solid var(--asas-border-strong);
+  border-radius: var(--asas-radius-md);
+  background: var(--asas-surface-2);
+  color: var(--asas-text);
+  font-weight: 620;
+}
+
+.story-overlay-export-button:disabled {
+  color: var(--asas-text-tertiary);
+}
+
+.story-overlay-ready {
+  min-height: 40px;
+  color: var(--asas-accent);
+  font-size: 12px;
+  text-align: center;
+  text-decoration: none;
+}
+
+.story-privacy,
+.story-studio-v2 > .share-error {
+  margin: 10px var(--asas-page-pad) 0;
+  color: var(--asas-text-tertiary);
+  font-size: 11px;
+  text-align: center;
+}
+
+.rendered-share {
+  display: grid;
+  gap: 12px;
+  margin: 18px var(--asas-page-pad) 0;
+}
+
+.rendered-share img,
+.rendered-share video {
+  display: block;
+  width: 100%;
+  max-height: 520px;
+  border-radius: var(--asas-radius-md);
+  object-fit: contain;
+  background: var(--asas-bg);
+}
+
+.rendered-share p {
+  color: var(--asas-text-secondary);
+  font-size: 12px;
+}
+
+.rendered-share > div {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.rendered-share a,
+.rendered-share button {
+  display: grid;
+  min-height: 48px;
+  place-items: center;
+  border: 1px solid var(--asas-border-strong);
+  border-radius: var(--asas-radius-sm);
+  background: var(--asas-surface-2);
+  color: var(--asas-text);
+  font-size: 13px;
+  text-decoration: none;
+}
+
+@media (min-width: 740px) {
+  .story-layer {
+    align-items: center;
+    padding: 24px;
+  }
+
+  .story-studio-v2 {
+    max-height: calc(100dvh - 48px);
+    border: 1px solid var(--asas-border-strong);
+    border-radius: var(--asas-radius-xl);
+  }
+}
