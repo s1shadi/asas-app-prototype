@@ -252,6 +252,26 @@ const formatGermanList = (items: string[]) => {
   return `${items.slice(0, -1).join(", ")} und ${items.at(-1)}`;
 };
 
+const smoothChartPath = (points: Array<{ x: number; y: number }>) => {
+  if (!points.length) return "";
+  if (points.length === 1) return `M${points[0].x},${points[0].y}`;
+  const tension = 0.72;
+  return points.slice(0, -1).reduce((path, point, index) => {
+    const previous = points[index - 1] ?? point;
+    const next = points[index + 1];
+    const afterNext = points[index + 2] ?? next;
+    const controlOne = {
+      x: point.x + (next.x - previous.x) / 6 * tension,
+      y: point.y + (next.y - previous.y) / 6 * tension,
+    };
+    const controlTwo = {
+      x: next.x - (afterNext.x - point.x) / 6 * tension,
+      y: next.y - (afterNext.y - point.y) / 6 * tension,
+    };
+    return `${path} C${controlOne.x},${controlOne.y} ${controlTwo.x},${controlTwo.y} ${next.x},${next.y}`;
+  }, `M${points[0].x},${points[0].y}`);
+};
+
 const currentMinutes = (date: Date) => date.getHours() * 60 + date.getMinutes();
 
 const createLocalId = () => {
@@ -883,44 +903,51 @@ function TrajectoryChart({
     .slice(-7)
     .map((check) => check.score);
   if (!values.length) return null;
-  const plotValues = values.length === 1 ? [values[0], values[0]] : values;
   const width = 320;
-  const height = 118;
-  const inset = 10;
+  const height = 132;
+  const inset = 12;
   const pointFor = (value: number, index: number) => {
     const x =
-      plotValues.length === 1
-        ? inset
-        : inset + (index / (plotValues.length - 1)) * (width - inset * 2);
+      values.length === 1
+        ? width / 2
+        : inset + (index / (values.length - 1)) * (width - inset * 2);
     const y = height - inset - (value / 100) * (height - inset * 2);
     return { x, y };
   };
-  const points = plotValues.map(pointFor);
-  const line = points
-    .map((point, index) => `${index === 0 ? "M" : "L"}${point.x},${point.y}`)
-    .join(" ");
+  const points = values.map(pointFor);
+  const line = smoothChartPath(points);
   const latest = values.at(-1) ?? 0;
+  const mean = Math.round(values.reduce((sum, value) => sum + value, 0) / values.length);
 
   return (
     <section className="trajectory-card" aria-label="Umsetzungsverlauf der letzten sieben Checks">
       <header>
         <div>
-          <span>7-TAGE-LINIE</span>
-          <strong>{values.length ? "Umsetzung" : "Noch keine Checks"}</strong>
+          <span>LETZTE CHECKS</span>
+          <strong>Umsetzungsverlauf</strong>
+          <small>{values.length === 1 ? "Erster echter Datenpunkt" : `${values.length} dokumentierte Ergebnisse`}</small>
         </div>
-        <b>{latest}%</b>
+        <div className="trajectory-average"><span>Ø</span><b>{mean}%</b></div>
       </header>
       <svg className="spike-chart" viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`Letzter Wert ${latest} Prozent`}>
         {[0, 50, 100].map((value) => {
           const y = height - inset - (value / 100) * (height - inset * 2);
           return <line className="trajectory-gridline" x1={inset} x2={width - inset} y1={y} y2={y} key={value} />;
         })}
-        {values.length > 0 && <path className="trajectory-line spike-line" d={line} />}
-        {values.length > 0 && <circle className="latest" cx={points.at(-1)!.x} cy={points.at(-1)!.y} r="4.5" />}
+        {values.length > 1 && <path className="trajectory-line spike-line" d={line} />}
+        {points.map((point, index) => (
+          <circle
+            className={index === points.length - 1 ? "trajectory-point latest" : "trajectory-point"}
+            cx={point.x}
+            cy={point.y}
+            r={index === points.length - 1 ? 4.5 : 2.5}
+            key={`${point.x}-${point.y}`}
+          />
+        ))}
       </svg>
       <footer>
-        <span>VOR 7 CHECKS</span>
-        <span>HEUTE</span>
+        <span>{values.length === 1 ? "NOCH KEIN TREND" : "ÄLTESTER PUNKT"}</span>
+        <span>LETZTER CHECK · {latest}%</span>
       </footer>
     </section>
   );
@@ -932,23 +959,20 @@ function CyclePerformanceBackdrop({ checks }: { checks: DailyCheck[] }) {
     .slice(-14)
     .map((check) => check.score);
   if (!values.length) return null;
-  const display = values.length > 1 ? values : [values[0], values[0]];
   const width = 380;
   const height = 170;
-  const anchors = display.map((value, index) => ({
-    x: (index / Math.max(1, display.length - 1)) * width,
+  const anchors = values.map((value, index) => ({
+    x: values.length === 1 ? width - 8 : (index / (values.length - 1)) * (width - 8),
     y: height - 20 - (value / 100) * (height - 40),
   }));
-  const line = anchors
-    .map((point, index) => `${index === 0 ? "M" : "L"}${point.x},${point.y}`)
-    .join(" ");
+  const line = smoothChartPath(anchors);
   const latest = anchors.at(-1)!;
   return (
     <svg className="today-performance" viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" aria-hidden="true">
       <line className="today-chart-grid" x1="0" x2={width} y1="20" y2="20" />
       <line className="today-chart-grid" x1="0" x2={width} y1="85" y2="85" />
       <line className="today-chart-grid" x1="0" x2={width} y1="150" y2="150" />
-      <path className="today-chart-line" d={line} pathLength="1" />
+      {anchors.length > 1 && <path className="today-chart-line" d={line} pathLength="1" />}
       <circle className="today-chart-dot" cx={latest.x} cy={latest.y} r="3.5" />
     </svg>
   );
@@ -977,7 +1001,7 @@ function rankForChecks(checks: DailyCheck[]) {
   if (average >= 74) return { label: "Ascendant", next: `${Math.ceil(88 - average)} Punkte bis Apex`, progress: average / 88 * 100 };
   if (average >= 58) return { label: "Disciplined", next: `${Math.ceil(74 - average)} Punkte bis Ascendant`, progress: average / 74 * 100 };
   if (average >= 38) return { label: "Initiate", next: `${Math.ceil(58 - average)} Punkte bis Disciplined`, progress: average / 58 * 100 };
-  return { label: "Noch ohne Rang", next: `${Math.ceil(38 - average)} Punkte bis Initiate`, progress: average / 38 * 100 };
+  return { label: "Unranked", next: `${Math.ceil(38 - average)} Punkte bis Initiate`, progress: average / 38 * 100 };
 }
 
 function ContextHelp({
@@ -1128,13 +1152,13 @@ function TodayView({
         </header>
         {hasSubmittedCheck ? (
           <div className="today-performance-value">
-            <span>PERFORMANCE</span>
+            <span>UMSETZUNGSWERT</span>
             <div><strong>{animatedPerformance}</strong><em>%</em></div>
             <p><i /> HEUTE · {existing?.status === "submitted" ? resultForScore(existing.score) : "Linie halten"}</p>
           </div>
         ) : (
           <div className="today-performance-value today-performance-empty">
-            <span>PERFORMANCE</span>
+            <span>UMSETZUNGSWERT</span>
             <strong>Noch keine Auswertung</strong>
             <p>Dein erster Datenpunkt entsteht heute Abend.</p>
           </div>
@@ -1169,7 +1193,7 @@ function TodayView({
         <div className="focus-system-list">
           {cycle.focuses.map((focus, index) => (
             <button
-              className={`focus-system-row ${focus.kind} ${openFocus === focus.id ? "expanded" : ""}`}
+              className={`focus-system-row ${focus.kind} ${openFocus === focus.id ? "expanded" : ""} ${existing?.status === "submitted" ? existing.answers[index] ? "held" : "open" : "pending"}`}
               key={focus.id}
               aria-expanded={openFocus === focus.id}
               onClick={() => setOpenFocus((current) => current === focus.id ? null : focus.id)}
@@ -1186,7 +1210,11 @@ function TodayView({
                   </div>
                 )}
               </div>
-              <i aria-hidden="true">{openFocus === focus.id ? "−" : "+"}</i>
+              <i aria-hidden="true">
+                {existing?.status === "submitted"
+                  ? existing.answers[index] ? "✓" : "—"
+                  : openFocus === focus.id ? "−" : "+"}
+              </i>
             </button>
           ))}
         </div>
@@ -1195,7 +1223,7 @@ function TodayView({
       <section className="status-rail" aria-label="Mirror und Rang">
         <article>
           <span>MIRROR</span>
-          <strong>{day >= CYCLE_LENGTH ? "Bereit" : `Tag ${day}/30`}</strong>
+          <strong>{day >= CYCLE_LENGTH ? "Nach Tag 30" : `Tag ${day}/30`}</strong>
           <i aria-hidden="true">◌</i>
         </article>
         <article>
@@ -1254,7 +1282,7 @@ function TodayView({
         </section>
       )}
 
-      <section className="check-action-card">
+      <section className={`check-action-card state-${windowState}`}>
         <div>
           <p>DAILY CHECK</p>
           <span>
@@ -1273,9 +1301,15 @@ function TodayView({
   );
 }
 
-function CycleView({ cycle, now }: { cycle: Cycle; now: Date }) {
+function CycleView({ cycle, checks, now }: { cycle: Cycle; checks: DailyCheck[]; now: Date }) {
   const day = Math.max(1, Math.min(CYCLE_LENGTH, cycleDayFor(cycle.startDay, dateKeyLocal(now))));
   const remaining = Math.max(0, CYCLE_LENGTH - day);
+  const submittedChecks = checks.filter((check) => check.status === "submitted");
+  const focusRates = cycle.focuses.map((_, focusIndex) => (
+    submittedChecks.length
+      ? Math.round(submittedChecks.filter((check) => check.answers[focusIndex]).length / submittedChecks.length * 100)
+      : null
+  ));
   return (
     <div className="view-stack cycle-view">
       <section className="page-intro cycle-title-block">
@@ -1307,7 +1341,10 @@ function CycleView({ cycle, now }: { cycle: Cycle; now: Date }) {
                 <h2>{focus.name}</h2>
                 <p>{focus.dailyCriterion}</p>
               </div>
-              <i aria-hidden="true">+</i>
+              <span className="cycle-lane-meta">
+                {focusRates[index] !== null && <b>{focusRates[index]}%</b>}
+                <i aria-hidden="true">+</i>
+              </span>
             </summary>
             <dl>
               <div><dt>Ausgangspunkt</dt><dd>{focus.startPoint}</dd></div>
@@ -1354,14 +1391,15 @@ function ProgressView({
   const submittedChecks = state.checks.filter((check) => check.status === "submitted");
   const hasSubmittedCheck = submittedChecks.length > 0;
   const streaks = calculateStreaks(state.checks);
-  const implementationPercent = hasSubmittedCheck
-    ? Math.round(submittedChecks.reduce((total, check) => total + check.score, 0) / submittedChecks.length)
-    : 0;
   const currentCycleDay = Math.max(1, Math.min(CYCLE_LENGTH, cycleDayFor(cycle.startDay, dateKeyLocal(now))));
   const mirrorIsNear = !mirrorUnlocked && CYCLE_LENGTH - currentCycleDay <= 3;
+  const cycleReflections = submittedChecks
+    .filter((check) => check.reflection)
+    .slice(-3)
+    .reverse();
 
   return (
-    <div className="view-stack">
+    <div className="view-stack progress-view">
       <section className="page-intro">
         <p className="eyebrow">Zyklus 01 · live</p>
         <h1>Fortschritt</h1>
@@ -1386,13 +1424,14 @@ function ProgressView({
           <TrajectoryChart checks={state.checks} />
           <section className="metric-grid">
             <article>
-              <span>Umsetzung</span>
-              <strong>{implementationPercent}%</strong>
-            </article>
-            <article>
-              <span>Streak</span>
+              <span>Check-Streak</span>
               <strong>{streaks.checkIn.current}</strong>
               <small>{streaks.checkIn.current === 1 ? "Tag" : "Tage"}</small>
+            </article>
+            <article>
+              <span>100%-Streak</span>
+              <strong>{streaks.implementation.current}</strong>
+              <small>{streaks.implementation.current === 1 ? "Tag" : "Tage"}</small>
             </article>
             <article>
               <span>Checks</span>
@@ -1452,6 +1491,9 @@ function ProgressView({
                     </div>
                   ))}
                 </div>
+                {selectedCheck.reflection && (
+                  <blockquote className="day-summary-reflection">„{selectedCheck.reflection}“</blockquote>
+                )}
               </>
             ) : (
               <p>{selectedCheck?.status === "missed" ? "Kein Daily Check abgegeben." : "Für diesen Tag gibt es noch keine Auswertung."}</p>
@@ -1465,7 +1507,7 @@ function ProgressView({
             <span>RANG</span>
             <strong>{rank.label}</strong>
           </div>
-          <i>{rank.label === "Noch ohne Rang" ? "—" : "↑"}</i>
+          <i>{rank.label === "Noch ohne Rang" || rank.label === "Unranked" ? "—" : "↑"}</i>
           <p>{rank.next}</p>
           <div className="rank-progress"><i style={{ width: `${Math.min(100, rank.progress)}%` }} /></div>
         </section>
@@ -1526,6 +1568,17 @@ function ProgressView({
             <span>Längster Umsetzungs-Streak <strong>{formatDays(mirror.streaks.implementation.longest)}</strong></span>
             <span>Nicht abgegeben <strong>{formatDays(mirror.missedDays)}</strong></span>
           </div>
+          {cycleReflections.length > 0 && (
+            <section className="mirror-reflections">
+              <span>NOTIZEN AUS DEM ZYKLUS</span>
+              {cycleReflections.map((check) => (
+                <blockquote key={check.day}>
+                  <time>{formatDay(check.day)}</time>
+                  <p>„{check.reflection}“</p>
+                </blockquote>
+              ))}
+            </section>
+          )}
           <div className="mirror-next-move">
             <span>NÄCHSTER ZYKLUS</span>
             <strong>Schärfe „{weakestFocus?.name}“.</strong>
@@ -1534,9 +1587,10 @@ function ProgressView({
         </section>
       ) : (
         <section className="mirror-locked">
-          <span>MIRROR</span>
+          <div><span>MIRROR</span><strong>Tag {currentCycleDay} / 30</strong></div>
           <h2>Noch nicht freigeschaltet.</h2>
           <p>Dein vollständiger Mirror erscheint nach Abschluss von Tag 30.</p>
+          <i aria-hidden="true"><b style={{ width: `${currentCycleDay / CYCLE_LENGTH * 100}%` }} /></i>
         </section>
       )}
     </div>
@@ -1666,7 +1720,7 @@ function ProfileView({
   const demoDay = state.demo.enabled ? dateKeyLocal(new Date(state.demo.nowIso)) : cycle.startDay;
 
   return (
-    <div className="view-stack">
+    <div className="view-stack profile-view">
       <section className="profile-identity-card">
         <div className="profile-avatar large">
           {avatarPreview || profile.avatarUrl ? (
@@ -1792,7 +1846,14 @@ function ProfileView({
         )}
       </section>
 
-      <section className="demo-panel">
+      <details className="demo-panel">
+        <summary>
+          <div>
+            <span>PROTOTYP-WERKZEUGE</span>
+            <strong>30-Tage-Ablauf testen</strong>
+          </div>
+          <i aria-hidden="true">+</i>
+        </summary>
         <header>
           <div>
             <span>TESTMODUS</span>
@@ -1839,7 +1900,7 @@ function ProfileView({
             </button>
           </div>
         )}
-      </section>
+      </details>
       <section className="profile-privacy-note">
         <span>PRIVAT</span>
         <p>Fokusse, Daily Checks und Mirror-Daten bleiben in diesem Prototyp auf deinem Gerät. Nur Profil und reservierter Username werden synchronisiert.</p>
@@ -2078,7 +2139,7 @@ export default function AsasApp() {
           <img className="header-wordmark" src="/asas-wordmark-white.png" alt="ASAS" />
         </button>
         <div className="app-header-actions">
-          <span className="rank-chip">{hasSubmittedCheck ? currentRank.label : "Auswertung folgt"}</span>
+          <span className="rank-chip"><i />{hasSubmittedCheck ? currentRank.label : "Auswertung folgt"}</span>
           <button
             aria-label="Story Studio öffnen"
             className="story-trigger"
@@ -2086,8 +2147,8 @@ export default function AsasApp() {
             onClick={() => setShareOpen(true)}
           >
             <svg aria-hidden="true" viewBox="0 0 24 24">
-              <rect x="3.5" y="5" width="12.5" height="14" rx="3" />
-              <path d="m16 10 4.5-2.5v9L16 14" />
+              <rect x="5" y="8.5" width="14" height="11" rx="3" />
+              <path d="M12 14.5V4.5M8.5 8l3.5-3.5L15.5 8" />
             </svg>
           </button>
           <button
@@ -2125,7 +2186,7 @@ export default function AsasApp() {
             onDismissStoryHelp={() => dismissHelp("story")}
           />
         )}
-        {tab === "cycle" && <CycleView cycle={state.cycle} now={now} />}
+        {tab === "cycle" && <CycleView cycle={state.cycle} checks={visibleChecks} now={now} />}
         {tab === "progress" && (
           <ProgressView
             state={visibleState}

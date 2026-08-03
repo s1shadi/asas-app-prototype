@@ -74,10 +74,11 @@ test("uses one neutral premium design system without legacy themes or effects", 
   ].map((name) => readFile(new URL(`../app/styles/${name}`, import.meta.url), "utf8")));
   const styles = styleFiles.join("\n");
 
-  assert.match(styles, /--asas-bg:\s*#08090b/);
-  assert.match(styles, /--asas-accent:\s*#3f70f7/);
+  assert.match(styles, /--asas-bg:\s*#07080a/);
+  assert.match(styles, /--asas-accent:\s*#6b83ff/);
   assert.match(globals, /@import "\.\/styles\/tokens\.css"/);
-  assert.doesNotMatch(source, /ThemeSwitcher|APP_THEMES|data\.asasTheme|nav-glider|Unranked/);
+  assert.doesNotMatch(source, /ThemeSwitcher|APP_THEMES|data\.asasTheme|nav-glider/);
+  assert.match(source, /label: "Unranked"/);
   assert.doesNotMatch(story, /createLinearGradient|shadowBlur|shadowColor/);
   assert.doesNotMatch(styles, /(?:linear|radial|conic)-gradient|text-shadow|drop-shadow|!important/);
   assert.doesNotMatch(styles, /data-asas-theme|theme-trigger|nav-glider|story-stage-shade/);
