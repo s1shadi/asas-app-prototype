@@ -6,9 +6,9 @@ import {
   useMemo,
   useRef,
   useState,
-  type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
+import { CYCLE_LENGTH } from "./lib/asas-logic.mjs";
 
 type DailyCheck = {
   day: string;
@@ -19,9 +19,10 @@ type DailyCheck = {
   submittedAt: string | null;
 };
 
-type StoryLayout = "trajectory" | "today" | "rhythm";
+type StoryLayout = "today" | "trajectory" | "rhythm";
+type BackgroundMode = "dark" | "photo";
 
-type Placement = {
+type MediaPlacement = {
   x: number;
   y: number;
   scale: number;
@@ -51,41 +52,48 @@ type StoryStudioProps = {
   onClose: () => void;
 };
 
-const CANVAS_WIDTH = 1080;
-const CANVAS_HEIGHT = 1920;
-const DEFAULT_PLACEMENT: Placement = { x: 0.5, y: 0.64, scale: 0.88 };
-
-const LAYOUTS: Array<{
-  id: StoryLayout;
-  label: string;
-  meta: string;
-}> = [
-  { id: "trajectory", label: "Daily Score", meta: "Heute" },
-  { id: "today", label: "Rank Drop", meta: "Status" },
-  { id: "rhythm", label: "Mirror Result", meta: "30 Tage" },
-];
-
-const resultForScore = (score: number) => {
-  if (score >= 100) return "Vollständige Umsetzung";
-  if (score >= 75) return "Gute Umsetzung";
-  if (score >= 35) return "Schlechte Umsetzung";
-  return "Stillstand";
+type ShareOptions = {
+  showFocusDetails: boolean;
+  showStreak: boolean;
+  showUsername: boolean;
+  background: BackgroundMode;
 };
 
-const scoreColor = (score: number) => {
-  if (score >= 100) return "#f2f4f7";
-  if (score >= 75) return "#a7e8c6";
-  if (score >= 35) return "#f2c57c";
-  return "#eb8f8f";
+const CANVAS_WIDTH = 1080;
+const CANVAS_HEIGHT = 1920;
+const SAFE = { top: 220, right: 72, bottom: 280, left: 72 };
+const DEFAULT_MEDIA: MediaPlacement = { x: 0.5, y: 0.5, scale: 1 };
+
+const FONT_SANS = "Geist, Inter, Helvetica Neue, Arial, sans-serif";
+const FONT_MONO = "Geist Mono, ui-monospace, SFMono-Regular, monospace";
+
+const COLOR = {
+  bg: "#080a0e",
+  text: "#F3F5F7",
+  muted: "#8B929D",
+  accent: "#6B83FF",
+  markOff: "rgba(243, 245, 247, 0.16)",
+  markDim: "rgba(139, 146, 157, 0.35)",
+  broken: "rgba(235, 143, 143, 0.55)",
+};
+
+const LAYOUTS: Array<{ id: StoryLayout; label: string; meta: string }> = [
+  { id: "today", label: "Heute", meta: "Tagesnachweis" },
+  { id: "trajectory", label: "Momentum", meta: "7 Tage" },
+  { id: "rhythm", label: "Zyklus", meta: "30 Tage" },
+];
+
+const FOCUS_CATEGORIES = ["HAUPTFOKUS", "STABILITÄT", "DISZIPLIN"] as const;
+
+const DEFAULT_OPTIONS: ShareOptions = {
+  showFocusDetails: false,
+  showStreak: true,
+  showUsername: false,
+  background: "dark",
 };
 
 const clamp = (value: number, min: number, max: number) =>
   Math.min(max, Math.max(min, value));
-
-const average = (values: number[]) =>
-  values.length
-    ? Math.round(values.reduce((total, value) => total + value, 0) / values.length)
-    : 0;
 
 const addDays = (day: string, amount: number) => {
   const date = new Date(`${day}T12:00:00Z`);
@@ -93,49 +101,88 @@ const addDays = (day: string, amount: number) => {
   return date.toISOString().slice(0, 10);
 };
 
-const roundedRect = (
-  context: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  width: number,
-  height: number,
-  radius: number,
-) => {
-  context.beginPath();
-  context.roundRect(x, y, width, height, radius);
+const waitForFonts = async () => {
+  if (typeof document !== "undefined" && document.fonts?.ready) {
+    await document.fonts.ready;
+  }
+};
+
+const prepareStoryContext = (context: CanvasRenderingContext2D) => {
+  context.imageSmoothingEnabled = true;
+  context.imageSmoothingQuality = "high";
+  context.filter = "none";
+  context.globalAlpha = 1;
+  context.globalCompositeOperation = "source-over";
+};
+
+const getStoryContext = (canvas: HTMLCanvasElement) => {
+  const preferred =
+    canvas.getContext("2d", { alpha: true, willReadFrequently: false }) ??
+    canvas.getContext("2d", { alpha: true });
+  if (!preferred) return null;
+  prepareStoryContext(preferred);
+  return preferred;
+};
+
+/** Readable dark bands without gradients — solid stacked fills only. */
+const drawPhotoVeil = (context: CanvasRenderingContext2D) => {
+  const bands = [
+    { y: 0.22, h: 0.18, a: 0.28 },
+    { y: 0.36, h: 0.28, a: 0.55 },
+    { y: 0.58, h: 0.42, a: 0.72 },
+  ];
+  bands.forEach((band) => {
+    context.fillStyle = `rgba(8, 10, 14, ${band.a})`;
+    context.fillRect(0, CANVAS_HEIGHT * band.y, CANVAS_WIDTH, CANVAS_HEIGHT * band.h);
+  });
 };
 
 const drawCover = (
   context: CanvasRenderingContext2D,
-  source?: HTMLImageElement | HTMLVideoElement | null,
+  source: HTMLImageElement | HTMLVideoElement | null | undefined,
+  mediaPlacement: MediaPlacement,
 ) => {
-  context.fillStyle = "#07080a";
-  context.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
   if (!source) return;
-
   const sourceWidth =
     source instanceof HTMLVideoElement ? source.videoWidth : source.naturalWidth;
   const sourceHeight =
     source instanceof HTMLVideoElement ? source.videoHeight : source.naturalHeight;
   if (!sourceWidth || !sourceHeight) return;
-
-  const scale = Math.max(CANVAS_WIDTH / sourceWidth, CANVAS_HEIGHT / sourceHeight);
-  const width = sourceWidth * scale;
-  const height = sourceHeight * scale;
-  context.drawImage(
-    source,
-    (CANVAS_WIDTH - width) / 2,
-    (CANVAS_HEIGHT - height) / 2,
-    width,
-    height,
-  );
-
-  context.fillStyle = "rgba(3, 4, 6, .28)";
-  context.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+  const coverScale = Math.max(CANVAS_WIDTH / sourceWidth, CANVAS_HEIGHT / sourceHeight);
+  const scale = coverScale * mediaPlacement.scale;
+  const width = Math.round(sourceWidth * scale);
+  const height = Math.round(sourceHeight * scale);
+  const x = Math.round(CANVAS_WIDTH * mediaPlacement.x - width / 2);
+  const y = Math.round(CANVAS_HEIGHT * mediaPlacement.y - height / 2);
+  context.drawImage(source, x, y, width, height);
 };
 
-const overlayHeight = (layout: StoryLayout) =>
-  layout === "today" ? 620 : layout === "rhythm" ? 700 : 740;
+const drawSlantMark = (
+  context: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  fill: string | null,
+  stroke: string | null,
+) => {
+  const slant = Math.max(3, height * 0.28);
+  context.beginPath();
+  context.moveTo(x + slant, y);
+  context.lineTo(x + width + slant, y);
+  context.lineTo(x + width - slant, y + height);
+  context.lineTo(x - slant, y + height);
+  context.closePath();
+  if (fill) {
+    context.fillStyle = fill;
+    context.fill();
+  }
+  if (stroke) {
+    context.strokeStyle = stroke;
+    context.lineWidth = 1.5;
+    context.stroke();
+  }
+};
 
 export function StoryStudio({
   check,
@@ -146,14 +193,11 @@ export function StoryStudio({
   username,
   onClose,
 }: StoryStudioProps) {
-  const [layout, setLayout] = useState<StoryLayout>("trajectory");
-  const [placement, setPlacement] = useState<Placement>(DEFAULT_PLACEMENT);
+  const [layout, setLayout] = useState<StoryLayout>("today");
+  const [options, setOptions] = useState<ShareOptions>(DEFAULT_OPTIONS);
+  const [mediaPlacement, setMediaPlacement] = useState<MediaPlacement>(DEFAULT_MEDIA);
   const [media, setMedia] = useState<MediaState | null>(null);
   const [rendered, setRendered] = useState<RenderedState | null>(null);
-  const [overlayDownload, setOverlayDownload] = useState<{
-    filename: string;
-    url: string;
-  } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [mediaReady, setMediaReady] = useState(0);
@@ -161,35 +205,55 @@ export function StoryStudio({
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const imageRef = useRef<HTMLImageElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const wordmarkRef = useRef<HTMLImageElement | null>(null);
   const dragRef = useRef<{
-    kind: "move" | "resize";
     pointerId: number;
     startX: number;
     startY: number;
-    placement: Placement;
+    mediaPlacement: MediaPlacement;
   } | null>(null);
 
+  const canShareFiles =
+    typeof navigator !== "undefined" &&
+    typeof navigator.share === "function" &&
+    typeof navigator.canShare === "function";
+
+  const cycleChecks = useMemo(
+    () =>
+      checks
+        .filter((item) => item.day >= cycleStartDay && item.day <= addDays(cycleStartDay, CYCLE_LENGTH - 1))
+        .slice()
+        .sort((a, b) => a.day.localeCompare(b.day)),
+    [checks, cycleStartDay],
+  );
   const submittedChecks = useMemo(
-    () => checks.filter((item) => item.status === "submitted").slice().sort((a, b) => a.day.localeCompare(b.day)),
-    [checks],
-  );
-  const sevenDayChecks = useMemo(() => submittedChecks.slice(-7), [submittedChecks]);
-  const sevenDayScores = useMemo(
-    () => sevenDayChecks.map((item) => item.score),
-    [sevenDayChecks],
-  );
-  const checksByDay = useMemo(
-    () => new Map(checks.map((item) => [item.day, item])),
-    [checks],
+    () => cycleChecks.filter((item) => item.status === "submitted"),
+    [cycleChecks],
   );
   const fullDays = useMemo(
     () => submittedChecks.filter((item) => item.score === 100).length,
     [submittedChecks],
   );
-  const trend = sevenDayScores.length > 1
-    ? sevenDayScores.at(-1)! - sevenDayScores[0]
-    : 0;
+  const cycleAverage = submittedChecks.length
+    ? Math.round(submittedChecks.reduce((sum, item) => sum + item.score, 0) / submittedChecks.length)
+    : check.score;
+  const unbroken = submittedChecks.length > 0 && submittedChecks.every((item) => item.completed === 3);
+
+  const sevenDayStates = useMemo(() => {
+    const start = Math.max(0, cycleDay - 7);
+    return Array.from({ length: 7 }, (_, index) => {
+      const dayNumber = start + index + 1;
+      if (dayNumber > cycleDay) return "future" as const;
+      const day = addDays(cycleStartDay, dayNumber - 1);
+      const item = cycleChecks.find((entry) => entry.day === day);
+      if (!item) return dayNumber === cycleDay ? ("current" as const) : ("future" as const);
+      if (item.status === "missed" || item.score === 0) return "missed" as const;
+      return dayNumber === cycleDay ? ("current" as const) : ("done" as const);
+    });
+  }, [cycleChecks, cycleDay, cycleStartDay]);
+
+  const sevenComplete = sevenDayStates.filter((state) => state === "done" || state === "current").length;
 
   useEffect(() => {
     const image = new Image();
@@ -206,7 +270,6 @@ export function StoryStudio({
     },
     [media],
   );
-
   useEffect(
     () => () => {
       if (rendered) URL.revokeObjectURL(rendered.url);
@@ -214,286 +277,270 @@ export function StoryStudio({
     [rendered],
   );
 
-  useEffect(
-    () => () => {
-      if (overlayDownload) URL.revokeObjectURL(overlayDownload.url);
-    },
-    [overlayDownload],
-  );
+  const clearRendered = () => {
+    setRendered((current) => {
+      if (!current) return current;
+      URL.revokeObjectURL(current.url);
+      return null;
+    });
+  };
 
-  const drawWordmark = useCallback(
-    (context: CanvasRenderingContext2D, x: number, y: number, width = 220) => {
-      const wordmark = wordmarkRef.current;
-      if (wordmark?.naturalWidth) {
-        const height = width * (wordmark.naturalHeight / wordmark.naturalWidth);
-        context.drawImage(wordmark, x, y, width, height);
-        return;
-      }
-      context.fillStyle = "#f4f5f7";
-      context.font = "800 54px Arial, sans-serif";
-      context.fillText("ASAS", x, y + 52);
-    },
-    [],
-  );
+  const drawWordmark = useCallback((context: CanvasRenderingContext2D, x: number, y: number) => {
+    const wordmark = wordmarkRef.current;
+    if (wordmark?.naturalWidth) {
+      const width = 132;
+      const height = width * (wordmark.naturalHeight / wordmark.naturalWidth);
+      context.drawImage(wordmark, x, y, width, height);
+      return height;
+    }
+    context.fillStyle = COLOR.text;
+    context.font = `700 34px ${FONT_SANS}`;
+    context.fillText("ASAS", x, y + 28);
+    return 34;
+  }, []);
 
-  const drawCardBase = useCallback(
-    () => {
-      const width = 900 * placement.scale;
-      const height = overlayHeight(layout) * placement.scale;
-      const rawX = placement.x * CANVAS_WIDTH - width / 2;
-      const rawY = placement.y * CANVAS_HEIGHT - height / 2;
-      const x = clamp(rawX, 34, CANVAS_WIDTH - width - 34);
-      const y = clamp(rawY, 80, CANVAS_HEIGHT - height - 80);
-      return { height, width, x, y, scale: placement.scale };
-    },
-    [layout, placement],
-  );
+  const drawHeader = useCallback((
+    context: CanvasRenderingContext2D,
+    rightLabel: string,
+    leftSub?: string,
+  ) => {
+    const markHeight = drawWordmark(context, SAFE.left, SAFE.top);
+    let cursor = SAFE.top + markHeight + 16;
+    if (leftSub) {
+      context.fillStyle = COLOR.muted;
+      context.font = `600 18px ${FONT_MONO}`;
+      context.fillText(leftSub, SAFE.left, cursor);
+      cursor += 28;
+    }
+    if (options.showUsername && username) {
+      context.fillStyle = "rgba(243, 245, 247, 0.4)";
+      context.font = `500 20px ${FONT_SANS}`;
+      context.fillText(`@${username}`, SAFE.left, cursor);
+    }
+    context.textAlign = "right";
+    context.fillStyle = COLOR.muted;
+    context.font = `600 22px ${FONT_MONO}`;
+    context.fillText(rightLabel, CANVAS_WIDTH - SAFE.right, SAFE.top + 32);
+    context.textAlign = "left";
+  }, [drawWordmark, options.showUsername, username]);
 
-  const drawHeader = useCallback(
-    (
-      context: CanvasRenderingContext2D,
-      box: { x: number; y: number; width: number; scale: number },
-      label: string,
-    ) => {
-      const inset = 48 * box.scale;
-      drawWordmark(context, box.x + inset, box.y + 42 * box.scale, 196 * box.scale);
-      context.textAlign = "right";
-      context.fillStyle = "rgba(244, 248, 255, .72)";
-      context.font = `${600 * box.scale} ${24 * box.scale}px Arial, sans-serif`;
-      context.fillText(label, box.x + box.width - inset, box.y + 78 * box.scale);
-      context.textAlign = "left";
-      const lineY = box.y + 116 * box.scale;
-      context.beginPath();
-      context.moveTo(box.x + inset, lineY);
-      context.lineTo(box.x + box.width - inset, lineY);
-      context.strokeStyle = "rgba(255, 255, 255, .34)";
-      context.lineWidth = 2 * box.scale;
-      context.stroke();
-      if (username) {
-        context.fillStyle = "rgba(244, 245, 247, .45)";
-        context.font = `${500 * box.scale} ${22 * box.scale}px Arial, sans-serif`;
-        context.fillText(`@${username}`, box.x + inset, box.y + 154 * box.scale);
-      }
-    },
-    [drawWordmark, username],
-  );
+  const drawHero = useCallback((
+    context: CanvasRenderingContext2D,
+    primary: string,
+    label: string,
+  ) => {
+    context.fillStyle = COLOR.text;
+    context.font = `700 188px ${FONT_SANS}`;
+    context.fillText(primary, SAFE.left, 820);
+    context.fillStyle = COLOR.muted;
+    context.font = `650 30px ${FONT_SANS}`;
+    context.fillText(label, SAFE.left, 888);
+  }, []);
 
-  const drawTrajectory = useCallback(
-    (context: CanvasRenderingContext2D) => {
-      const box = drawCardBase();
-      const scale = box.scale;
-      const inset = 48 * scale;
-      drawHeader(context, box, `TAG ${String(cycleDay).padStart(2, "0")} / 30`);
+  const drawFoot = useCallback((context: CanvasRenderingContext2D, lines: string[]) => {
+    lines.filter(Boolean).slice(0, 2).forEach((line, index) => {
+      context.fillStyle = index === 0 ? COLOR.text : COLOR.muted;
+      context.font = `600 24px ${FONT_MONO}`;
+      context.fillText(line, SAFE.left, 1280 + index * 48);
+    });
+  }, []);
 
-      context.fillStyle = "#f8faff";
-      context.font = `${800 * scale} ${112 * scale}px Arial, sans-serif`;
-      context.fillText(String(check.score), box.x + inset, box.y + 300 * scale);
-      context.fillStyle = "rgba(230, 237, 255, .76)";
-      context.font = `${700 * scale} ${28 * scale}px Arial, sans-serif`;
-      context.fillText("DAILY SCORE  /  100", box.x + inset + 6 * scale, box.y + 344 * scale);
-      context.textAlign = "right";
-      context.font = `${700 * scale} ${28 * scale}px Arial, sans-serif`;
-      context.fillText(resultForScore(check.score).toUpperCase(), box.x + box.width - inset, box.y + 342 * scale);
-      context.textAlign = "left";
+  const markFill = (state: "done" | "current" | "future" | "missed" | "broken") => {
+    if (state === "done") return COLOR.text;
+    if (state === "current") return COLOR.accent;
+    if (state === "broken") return COLOR.broken;
+    if (state === "missed") return COLOR.markDim;
+    return null;
+  };
 
-      const chartX = box.x + inset;
-      const chartY = box.y + 420 * scale;
-      const chartWidth = box.width - inset * 2;
-      const chartHeight = 170 * scale;
-      const scores = sevenDayScores.length ? sevenDayScores : [0];
+  const drawHeute = useCallback((context: CanvasRenderingContext2D) => {
+    drawHeader(context, `TAG ${String(cycleDay).padStart(2, "0")} / 30`);
+    drawHero(context, `${check.completed} / 3`, "HEUTE GEHALTEN");
 
-      context.strokeStyle = "rgba(255, 255, 255, .1)";
-      context.lineWidth = 2 * scale;
-      [0, 50, 100].forEach((value) => {
-        const y = chartY + chartHeight - (value / 100) * chartHeight;
-        context.beginPath();
-        context.moveTo(chartX, y);
-        context.lineTo(chartX + chartWidth, y);
-        context.stroke();
-      });
+    const width = CANVAS_WIDTH - SAFE.left - SAFE.right;
+    const gap = 14;
+    const segmentWidth = (width - gap * 2) / 3;
+    const y = 980;
+    const height = 10;
 
-      const points = scores.map((score, index) => ({
-        x: scores.length === 1
-          ? chartX
-          : chartX + (index / (scores.length - 1)) * chartWidth,
-        y: chartY + chartHeight - (score / 100) * chartHeight,
-      }));
-      context.beginPath();
-      points.forEach((point, index) => {
-        if (index === 0) context.moveTo(point.x, point.y);
-        else context.lineTo(point.x, point.y);
-      });
-      context.strokeStyle = "#f3f5f7";
-      context.lineCap = "round";
-      context.lineJoin = "round";
-      context.lineWidth = 9 * scale;
-      context.stroke();
-      const latestPoint = points.at(-1)!;
-      context.beginPath();
-      context.arc(latestPoint.x, latestPoint.y, 12 * scale, 0, Math.PI * 2);
-      context.fillStyle = scoreColor(check.score);
-      context.fill();
-
-      const metricY = box.y + 660 * scale;
-      const metrics = [
-        ["7-TAGE-SCHNITT", `${average(sevenDayScores)}%`],
-        ["TREND", `${trend >= 0 ? "+" : ""}${trend}`],
-        ["STREAK", `${streak} TAGE`],
-      ];
-      metrics.forEach(([label, value], index) => {
-        const x = box.x + inset + index * ((box.width - inset * 2) / 3);
-        context.fillStyle = "rgba(244, 245, 247, .48)";
-        context.font = `${700 * scale} ${19 * scale}px Arial, sans-serif`;
-        context.fillText(label, x, metricY);
-        context.fillStyle = "#f5f6f8";
-        context.font = `${750 * scale} ${34 * scale}px Arial, sans-serif`;
-        context.fillText(value, x, metricY + 48 * scale);
-      });
-    },
-    [check.score, cycleDay, drawCardBase, drawHeader, sevenDayScores, streak, trend],
-  );
-
-  const drawToday = useCallback(
-    (context: CanvasRenderingContext2D) => {
-      const box = drawCardBase();
-      const scale = box.scale;
-      const inset = 48 * scale;
-      drawHeader(context, box, `HEUTE · TAG ${String(cycleDay).padStart(2, "0")}`);
-
-      const ringX = box.x + 164 * scale;
-      const ringY = box.y + 330 * scale;
-      context.beginPath();
-      context.arc(ringX, ringY, 105 * scale, -Math.PI / 2, Math.PI * 1.5);
-      context.strokeStyle = "rgba(255, 255, 255, .11)";
-      context.lineWidth = 22 * scale;
-      context.stroke();
-      context.beginPath();
-      context.arc(
-        ringX,
-        ringY,
-        105 * scale,
-        -Math.PI / 2,
-        -Math.PI / 2 + Math.PI * 2 * (check.score / 100),
+    [0, 1, 2].forEach((index) => {
+      const held = Boolean(check.answers[index]);
+      const state = held
+        ? index === check.completed - 1
+          ? "current"
+          : "done"
+        : options.showFocusDetails
+          ? "broken"
+          : "missed";
+      const fill = markFill(state);
+      drawSlantMark(
+        context,
+        SAFE.left + index * (segmentWidth + gap),
+        y,
+        segmentWidth,
+        height,
+        fill,
+        fill ? null : COLOR.markOff,
       );
-      context.strokeStyle = scoreColor(check.score);
-      context.lineCap = "round";
-      context.stroke();
-      context.textAlign = "center";
-      context.fillStyle = "#f5f6f8";
-      context.font = `${780 * scale} ${62 * scale}px Arial, sans-serif`;
-      context.fillText(`${check.score}%`, ringX, ringY + 20 * scale);
-      context.textAlign = "left";
+      if (options.showFocusDetails) {
+        context.fillStyle = COLOR.muted;
+        context.font = `600 15px ${FONT_MONO}`;
+        context.fillText(
+          FOCUS_CATEGORIES[index],
+          SAFE.left + index * (segmentWidth + gap),
+          y + 42,
+        );
+      }
+    });
 
-      context.fillStyle = "#f8faff";
-      context.font = `${800 * scale} ${56 * scale}px Arial, sans-serif`;
-      context.fillText("RANK DROP", box.x + 320 * scale, box.y + 285 * scale);
-      context.fillStyle = "rgba(244, 245, 247, .5)";
-      context.font = `${550 * scale} ${25 * scale}px Arial, sans-serif`;
-      context.fillText(
-        `TAG ${String(cycleDay).padStart(2, "0")} · ${check.completed}/3 LINIEN`,
-        box.x + 320 * scale,
-        box.y + 330 * scale,
+    const foot: string[] = [`${check.score} % UMSETZUNG`];
+    drawFoot(context, foot);
+  }, [check, cycleDay, drawFoot, drawHeader, drawHero, options.showFocusDetails]);
+
+  const drawMomentum = useCallback((context: CanvasRenderingContext2D) => {
+    drawHeader(context, "7-TAGE-MOMENTUM");
+    drawHero(context, String(sevenComplete), "TAGE KONSEQUENT");
+
+    const width = CANVAS_WIDTH - SAFE.left - SAFE.right;
+    const gap = 12;
+    const markWidth = (width - gap * 6) / 7;
+    const y = 980;
+    const height = 56;
+
+    sevenDayStates.forEach((state, index) => {
+      const visual =
+        options.showFocusDetails && state === "missed" ? "broken" : state;
+      const fill = markFill(visual);
+      drawSlantMark(
+        context,
+        SAFE.left + index * (markWidth + gap),
+        y,
+        markWidth,
+        height,
+        fill,
+        fill ? null : COLOR.markOff,
       );
+    });
 
-      const rowY = box.y + 500 * scale;
-      check.answers.slice(0, 3).forEach((answer, index) => {
-        const x = box.x + inset + index * ((box.width - inset * 2) / 3);
-        context.fillStyle = answer ? "#a7e8c6" : "#eb8f8f";
-        context.font = `${760 * scale} ${24 * scale}px Arial, sans-serif`;
-        context.fillText(`0${index + 1}  ${answer ? "GEHALTEN" : "OFFEN"}`, x + 20 * scale, rowY + 53 * scale);
-      });
-    },
-    [check, cycleDay, drawCardBase, drawHeader],
-  );
+    const quote = Math.round((sevenComplete / 7) * 100);
+    const foot: string[] = [`${quote} % QUOTE`];
+    if (options.showStreak) {
+      foot.push(streak >= 3 || sevenComplete >= 7 ? "OHNE AUSLASSER" : "MOMENTUM AUFGEBAUT");
+    }
+    drawFoot(context, foot);
+  }, [drawFoot, drawHeader, drawHero, options.showFocusDetails, options.showStreak, sevenComplete, sevenDayStates, streak]);
 
-  const drawRhythm = useCallback(
-    (context: CanvasRenderingContext2D) => {
-      const box = drawCardBase();
-      const scale = box.scale;
-      const inset = 48 * scale;
-      drawHeader(context, box, `ZYKLUS · TAG ${String(cycleDay).padStart(2, "0")}`);
+  const drawZyklus = useCallback((context: CanvasRenderingContext2D) => {
+    drawHeader(context, `TAG ${String(cycleDay).padStart(2, "0")} / 30`, "ZYKLUS 01");
+    drawHero(context, `${cycleAverage} %`, "BISHERIGE UMSETZUNG");
 
-      context.fillStyle = "#f8faff";
-      context.font = `${800 * scale} ${62 * scale}px Arial, sans-serif`;
-      context.fillText("MIRROR RESULT", box.x + inset, box.y + 230 * scale);
-      context.fillStyle = "rgba(231, 238, 255, .62)";
-      context.font = `${650 * scale} ${24 * scale}px Arial, sans-serif`;
-      context.fillText(`${average(submittedChecks.map((item) => item.score))}% GESAMTUMSETZUNG`, box.x + inset, box.y + 275 * scale);
+    const foot: string[] = [`${fullDays} VOLLE TAGE`];
+    if (options.showStreak && streak >= 3) foot.push(`${streak} TAGE STREAK`);
+    else if (unbroken) foot.push("KEIN FOKUS GEBROCHEN");
+    drawFoot(context, foot);
 
-      const columns = 10;
-      const gap = 12 * scale;
-      const cell = (box.width - inset * 2 - gap * (columns - 1)) / columns;
-      const gridY = box.y + 340 * scale;
-      Array.from({ length: 30 }, (_, index) => {
+    const width = CANVAS_WIDTH - SAFE.left - SAFE.right;
+    const gap = 4;
+    const markWidth = (width - gap * 29) / 30;
+    const y = CANVAS_HEIGHT - SAFE.bottom - 18;
+    const height = 14;
+
+    Array.from({ length: 30 }, (_, index) => {
+      const dayNumber = index + 1;
+      let state: "done" | "current" | "future" | "missed" | "broken" = "future";
+      if (dayNumber <= cycleDay) {
         const day = addDays(cycleStartDay, index);
-        const item = checksByDay.get(day);
-        const x = box.x + inset + (index % columns) * (cell + gap);
-        const y = gridY + Math.floor(index / columns) * (cell + gap);
-        roundedRect(context, x, y, cell, cell, 13 * scale);
-        context.fillStyle = item
-          ? item.status === "missed"
-            ? "rgba(235, 143, 143, .34)"
-            : `${scoreColor(item.score)}b8`
-          : "rgba(255, 255, 255, .08)";
-        context.fill();
-        context.fillStyle = item ? "#08090b" : "rgba(244, 245, 247, .35)";
-        context.textAlign = "center";
-        context.font = `${700 * scale} ${18 * scale}px Arial, sans-serif`;
-        context.fillText(String(index + 1), x + cell / 2, y + cell * 0.66);
-      });
-      context.textAlign = "left";
-
-      const metrics = [
-        ["CHECKS", String(submittedChecks.length)],
-        ["VOLLE TAGE", String(fullDays)],
-        ["STREAK", String(streak)],
-      ];
-      const metricY = box.y + 650 * scale;
-      metrics.forEach(([label, value], index) => {
-        const x = box.x + inset + index * ((box.width - inset * 2) / 3);
-        context.fillStyle = "#f5f6f8";
-        context.font = `${760 * scale} ${37 * scale}px Arial, sans-serif`;
-        context.fillText(value, x, metricY);
-        context.fillStyle = "rgba(244, 245, 247, .45)";
-        context.font = `${700 * scale} ${18 * scale}px Arial, sans-serif`;
-        context.fillText(label, x, metricY + 34 * scale);
-      });
-    },
-    [checksByDay, cycleDay, cycleStartDay, drawCardBase, drawHeader, fullDays, streak, submittedChecks],
-  );
-
-  const drawScene = useCallback(
-    (
-      context: CanvasRenderingContext2D,
-      source?: HTMLImageElement | HTMLVideoElement | null,
-    ) => {
-      context.clearRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
-      drawCover(context, source);
-      if (!media) {
-        context.fillStyle = "#101216";
-        context.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+        const item = cycleChecks.find((entry) => entry.day === day);
+        if (!item) state = dayNumber === cycleDay ? "current" : "future";
+        else if (item.status === "missed" || item.score === 0) {
+          state = options.showFocusDetails ? "broken" : "missed";
+        } else {
+          state = dayNumber === cycleDay ? "current" : "done";
+        }
       }
-      if (layout === "trajectory") drawTrajectory(context);
-      else if (layout === "today") drawToday(context);
-      else drawRhythm(context);
-    },
-    [drawRhythm, drawToday, drawTrajectory, layout, media],
-  );
+      const fill = markFill(state);
+      drawSlantMark(
+        context,
+        SAFE.left + index * (markWidth + gap),
+        y,
+        Math.max(4, markWidth),
+        height,
+        fill,
+        fill ? null : COLOR.markOff,
+      );
+    });
+  }, [
+    cycleAverage,
+    cycleChecks,
+    cycleDay,
+    cycleStartDay,
+    drawFoot,
+    drawHeader,
+    drawHero,
+    fullDays,
+    options.showFocusDetails,
+    options.showStreak,
+    streak,
+    unbroken,
+  ]);
+
+  const drawScene = useCallback((
+    context: CanvasRenderingContext2D,
+    source?: HTMLImageElement | HTMLVideoElement | null,
+  ) => {
+    context.clearRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+    prepareStoryContext(context);
+
+    if (options.background === "photo" && (source || media)) {
+      drawCover(context, source, mediaPlacement);
+      drawPhotoVeil(context);
+    } else if (options.background === "photo" && !media) {
+      context.fillStyle = COLOR.bg;
+      context.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+      context.fillStyle = COLOR.muted;
+      context.font = `600 26px ${FONT_MONO}`;
+      context.fillText("FOTO WÄHLEN", SAFE.left, CANVAS_HEIGHT * 0.48);
+      return;
+    } else {
+      context.fillStyle = COLOR.bg;
+      context.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+    }
+
+    if (layout === "today") drawHeute(context);
+    else if (layout === "trajectory") drawMomentum(context);
+    else drawZyklus(context);
+  }, [
+    drawHeute,
+    drawMomentum,
+    drawZyklus,
+    layout,
+    media,
+    mediaPlacement,
+    options.background,
+  ]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
-    const context = canvas?.getContext("2d");
+    const context = canvas ? getStoryContext(canvas) : null;
     if (!canvas || !context) return;
-
     let frame = 0;
     const draw = () => {
-      const source = media?.kind === "video" ? videoRef.current : media?.kind === "image" ? imageRef.current : null;
+      const source =
+        media?.kind === "video"
+          ? videoRef.current
+          : media?.kind === "image"
+            ? imageRef.current
+            : null;
       drawScene(context, source);
-      if (media?.kind === "video") frame = window.requestAnimationFrame(draw);
+      if (media?.kind === "video" && options.background === "photo") {
+        frame = window.requestAnimationFrame(draw);
+      }
     };
     draw();
     return () => window.cancelAnimationFrame(frame);
-  }, [drawScene, logoReady, media, mediaReady]);
+  }, [drawScene, logoReady, media, mediaReady, options.background]);
+
+  const openMediaPicker = () => fileInputRef.current?.click();
 
   const loadMedia = (file?: File) => {
     if (!file) return;
@@ -506,74 +553,63 @@ export function StoryStudio({
       setError("Bitte wähle ein Bild oder Video aus.");
       return;
     }
-    if (kind === "video" && file.size > 150 * 1024 * 1024) {
-      setError("Das Video darf im Prototyp maximal 150 MB groß sein.");
-      return;
-    }
     if (media) URL.revokeObjectURL(media.url);
-    if (rendered) URL.revokeObjectURL(rendered.url);
-    setRendered(null);
+    clearRendered();
     setError("");
+    setMediaPlacement(DEFAULT_MEDIA);
+    setOptions((current) => ({ ...current, background: "photo" }));
     setMedia({ file, kind, url: URL.createObjectURL(file) });
   };
 
-  const beginPointerAction = (
-    event: ReactPointerEvent<HTMLElement>,
-    kind: "move" | "resize",
-  ) => {
-    if (!media) return;
+  const setBackground = (background: BackgroundMode) => {
+    clearRendered();
+    setOptions((current) => ({ ...current, background }));
+    setError("");
+    if (background === "photo" && !media) openMediaPicker();
+  };
+
+  const selectLayout = (next: StoryLayout) => {
+    clearRendered();
+    setLayout(next);
+  };
+
+  const toggle = <K extends keyof ShareOptions>(key: K, value: ShareOptions[K]) => {
+    clearRendered();
+    setOptions((current) => ({ ...current, [key]: value }));
+  };
+
+  const beginMediaDrag = (event: ReactPointerEvent<HTMLElement>) => {
+    if (options.background !== "photo" || !media) return;
+    clearRendered();
     event.currentTarget.setPointerCapture(event.pointerId);
     dragRef.current = {
-      kind,
       pointerId: event.pointerId,
       startX: event.clientX,
       startY: event.clientY,
-      placement,
+      mediaPlacement,
     };
   };
 
-  const movePointer = (event: ReactPointerEvent<HTMLElement>) => {
+  const moveMediaDrag = (event: ReactPointerEvent<HTMLElement>) => {
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
-    const stage = event.currentTarget.closest(".story-stage")?.getBoundingClientRect();
-    if (!stage) return;
-    const deltaX = event.clientX - drag.startX;
-    const deltaY = event.clientY - drag.startY;
-    if (drag.kind === "move") {
-      setPlacement({
-        ...drag.placement,
-        x: clamp(drag.placement.x + deltaX / stage.width, 0.12, 0.88),
-        y: clamp(drag.placement.y + deltaY / stage.height, 0.14, 0.86),
-      });
-    } else {
-      const delta = (deltaX + deltaY * 0.4) / stage.width;
-      setPlacement({
-        ...drag.placement,
-        scale: clamp(drag.placement.scale + delta, 0.58, 1.12),
-      });
-    }
+    const stage = event.currentTarget.getBoundingClientRect();
+    setMediaPlacement({
+      ...drag.mediaPlacement,
+      x: clamp(drag.mediaPlacement.x + (event.clientX - drag.startX) / stage.width, 0.2, 0.8),
+      y: clamp(drag.mediaPlacement.y + (event.clientY - drag.startY) / stage.height, 0.2, 0.8),
+    });
   };
 
-  const endPointerAction = (event: ReactPointerEvent<HTMLElement>) => {
+  const endMediaDrag = (event: ReactPointerEvent<HTMLElement>) => {
     if (dragRef.current?.pointerId === event.pointerId) dragRef.current = null;
-  };
-
-  const moveWithKeyboard = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    const step = event.shiftKey ? 0.03 : 0.012;
-    if (!["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(event.key)) return;
-    event.preventDefault();
-    setPlacement((current) => ({
-      ...current,
-      x: clamp(current.x + (event.key === "ArrowLeft" ? -step : event.key === "ArrowRight" ? step : 0), 0.12, 0.88),
-      y: clamp(current.y + (event.key === "ArrowUp" ? -step : event.key === "ArrowDown" ? step : 0), 0.14, 0.86),
-    }));
   };
 
   const createCanvas = () => {
     const canvas = document.createElement("canvas");
     canvas.width = CANVAS_WIDTH;
     canvas.height = CANVAS_HEIGHT;
-    const context = canvas.getContext("2d");
+    const context = getStoryContext(canvas);
     if (!context) throw new Error("Canvas wird auf diesem Gerät nicht unterstützt.");
     return { canvas, context };
   };
@@ -583,32 +619,32 @@ export function StoryStudio({
     kind: "image" | "video",
     extension: string,
     audioIncluded: boolean,
-  ) => {
-    if (rendered) URL.revokeObjectURL(rendered.url);
-    setRendered({
-      audioIncluded,
-      blob,
-      extension,
-      kind,
-      url: URL.createObjectURL(blob),
+  ): RenderedState => {
+    const next = { audioIncluded, blob, extension, kind, url: URL.createObjectURL(blob) };
+    setRendered((current) => {
+      if (current) URL.revokeObjectURL(current.url);
+      return next;
     });
+    return next;
   };
 
   const generateImage = async () => {
+    await waitForFonts();
     const { canvas, context } = createCanvas();
     drawScene(context, imageRef.current);
-    const blob = await new Promise<Blob | null>((resolve) =>
-      canvas.toBlob(resolve, "image/png", 0.96),
-    );
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
     if (!blob) throw new Error("Das Story-Bild konnte nicht erstellt werden.");
-    storeRendered(blob, "image", "png", false);
+    return storeRendered(blob, "image", "png", false);
   };
 
   const generateVideo = async () => {
-    if (!media || media.kind !== "video") return;
+    if (!media || media.kind !== "video" || options.background !== "photo") {
+      return generateImage();
+    }
     if (!("MediaRecorder" in window)) {
       throw new Error("Dein Browser kann Videos noch nicht direkt verarbeiten.");
     }
+    await waitForFonts();
     const { canvas, context } = createCanvas();
     const source = document.createElement("video");
     source.src = media.url;
@@ -619,7 +655,6 @@ export function StoryStudio({
       source.onloadeddata = () => resolve();
       source.onerror = () => reject(new Error("Das Video konnte nicht geladen werden."));
     });
-
     const outputStream = canvas.captureStream(30);
     const capturable = source as HTMLVideoElement & {
       captureStream?: () => MediaStream;
@@ -628,7 +663,6 @@ export function StoryStudio({
     const sourceStream = capturable.captureStream?.() ?? capturable.webkitCaptureStream?.();
     const audioTracks = sourceStream?.getAudioTracks() ?? [];
     audioTracks.forEach((track) => outputStream.addTrack(track));
-
     const mimeType = [
       "video/mp4;codecs=avc1.42E01E",
       "video/mp4",
@@ -637,7 +671,8 @@ export function StoryStudio({
     ].find((type) => MediaRecorder.isTypeSupported(type));
     const recorder = new MediaRecorder(outputStream, {
       ...(mimeType ? { mimeType } : {}),
-      videoBitsPerSecond: 8_000_000,
+      videoBitsPerSecond: 24_000_000,
+      audioBitsPerSecond: 256_000,
     });
     const chunks: Blob[] = [];
     const stopped = new Promise<Blob>((resolve, reject) => {
@@ -647,7 +682,6 @@ export function StoryStudio({
       recorder.onerror = () => reject(new Error("Die Video-Verarbeitung wurde abgebrochen."));
       recorder.onstop = () => resolve(new Blob(chunks, { type: recorder.mimeType || "video/webm" }));
     });
-
     source.currentTime = 0;
     drawScene(context, source);
     recorder.start(250);
@@ -667,69 +701,49 @@ export function StoryStudio({
       window.requestAnimationFrame(drawFrame);
     });
     const blob = await stopped;
-    const extension = blob.type.includes("mp4") ? "mp4" : "webm";
-    storeRendered(blob, "video", extension, audioTracks.length > 0);
+    const next = storeRendered(blob, "video", blob.type.includes("mp4") ? "mp4" : "webm", audioTracks.length > 0);
     sourceStream?.getTracks().forEach((track) => track.stop());
     outputStream.getTracks().forEach((track) => track.stop());
+    return next;
   };
 
   const generate = async () => {
-    if (!media) return;
+    if (options.background === "photo" && !media) {
+      setError("Für den Foto-Hintergrund bitte zuerst ein Bild wählen.");
+      openMediaPicker();
+      return null;
+    }
     setBusy(true);
     setError("");
     try {
-      if (media.kind === "video") await generateVideo();
-      else await generateImage();
+      if (options.background === "photo" && media?.kind === "video") return await generateVideo();
+      return await generateImage();
     } catch (nextError) {
       setError(nextError instanceof Error ? nextError.message : "Story konnte nicht erstellt werden.");
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const saveTransparentOverlay = async () => {
-    setBusy(true);
-    setError("");
-    try {
-      const { canvas, context } = createCanvas();
-      context.clearRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
-      if (layout === "trajectory") drawTrajectory(context);
-      else if (layout === "today") drawToday(context);
-      else drawRhythm(context);
-      const blob = await new Promise<Blob | null>((resolve) =>
-        canvas.toBlob(resolve, "image/png", 1),
-      );
-      if (!blob) throw new Error("Das transparente Overlay konnte nicht erstellt werden.");
-      if (overlayDownload) URL.revokeObjectURL(overlayDownload.url);
-      const url = URL.createObjectURL(blob);
-      const filename = `asas-overlay-tag-${cycleDay}.png`;
-      setOverlayDownload({ filename, url });
-      const download = document.createElement("a");
-      download.href = url;
-      download.download = filename;
-      document.body.append(download);
-      download.click();
-      download.remove();
-    } catch (nextError) {
-      setError(nextError instanceof Error ? nextError.message : "Overlay konnte nicht gespeichert werden.");
+      return null;
     } finally {
       setBusy(false);
     }
   };
 
   const share = async () => {
-    if (!rendered) return;
+    const current = rendered ?? (await generate());
+    if (!current) return;
     const file = new File(
-      [rendered.blob],
-      `asas-tag-${cycleDay}.${rendered.extension}`,
-      { type: rendered.blob.type },
+      [current.blob],
+      `asas-tag-${cycleDay}.${current.extension}`,
+      { type: current.blob.type },
     );
-    if (
-      typeof navigator.share === "function" &&
-      navigator.canShare?.({ files: [file] })
-    ) {
+    if (typeof navigator.share === "function" && navigator.canShare?.({ files: [file] })) {
       await navigator.share({ files: [file], title: `ASAS · Tag ${cycleDay}` });
+      return;
     }
+    const download = document.createElement("a");
+    download.href = current.url;
+    download.download = `asas-tag-${cycleDay}.${current.extension}`;
+    document.body.append(download);
+    download.click();
+    download.remove();
   };
 
   return (
@@ -737,37 +751,35 @@ export function StoryStudio({
       <section className="story-studio-v2">
         <header className="story-studio-header">
           <div>
-            <span>SHARE STUDIO</span>
-            <h2>Mach deinen Fortschritt sichtbar.</h2>
+            <span>SHARE</span>
+            <h2>Performance-Poster</h2>
           </div>
-          <button onClick={onClose} aria-label="Story Studio schließen">×</button>
+          <button type="button" onClick={onClose} aria-label="Story Studio schließen">×</button>
         </header>
 
-        <label className="story-source-button">
-          <span>{media ? "Medium ändern" : "Bild oder Video wählen"}</span>
-          <small>{media ? media.file.name : "Foto oder Clip bis 15 Sekunden"}</small>
-          <input
-            type="file"
-            accept="image/*,video/*"
-            onChange={(event) => loadMedia(event.target.files?.[0])}
-          />
-        </label>
-
-        <div className="story-layout-picker" aria-label="Story-Layout wählen">
+        <div className="story-layout-picker" aria-label="Share-Design wählen">
           {LAYOUTS.map((item) => (
             <button
+              type="button"
               className={layout === item.id ? "active" : ""}
               key={item.id}
-              onClick={() => setLayout(item.id)}
+              onClick={() => selectLayout(item.id)}
             >
-              <i aria-hidden="true" />
               <strong>{item.label}</strong>
               <span>{item.meta}</span>
             </button>
           ))}
         </div>
 
-        <div className="story-stage">
+        <div
+          className={[
+            "story-stage",
+            options.background === "photo" && !media ? "is-photo-empty" : "",
+          ].filter(Boolean).join(" ")}
+          onClick={() => {
+            if (options.background === "photo" && !media) openMediaPicker();
+          }}
+        >
           <canvas ref={canvasRef} width={CANVAS_WIDTH} height={CANVAS_HEIGHT} />
           {media?.kind === "image" && (
             // Local object URL selected by the user; Next image optimization is not applicable.
@@ -792,74 +804,115 @@ export function StoryStudio({
               onLoadedData={() => setMediaReady((value) => value + 1)}
             />
           )}
-          <div
-            className={`story-overlay-editor ${media ? "enabled" : ""}`}
-            style={{
-              left: `${placement.x * 100}%`,
-              top: `${placement.y * 100}%`,
-              width: `${78 * placement.scale}%`,
-            }}
-            role="group"
-            aria-label="Statistik frei verschieben"
-            tabIndex={media ? 0 : -1}
-            onKeyDown={moveWithKeyboard}
-            onPointerDown={(event) => beginPointerAction(event, "move")}
-            onPointerMove={movePointer}
-            onPointerUp={endPointerAction}
-            onPointerCancel={endPointerAction}
-          >
-            <span>VERSCHIEBEN</span>
-            <button
-              className="story-resize-handle"
-              aria-label="Statistik vergrößern oder verkleinern"
-              onPointerDown={(event) => {
-                event.stopPropagation();
-                beginPointerAction(event, "resize");
-              }}
-              onPointerMove={movePointer}
-              onPointerUp={endPointerAction}
-              onPointerCancel={endPointerAction}
+          {options.background === "photo" && media && (
+            <div
+              className="story-overlay-editor enabled"
+              style={{ left: "50%", top: "50%", width: "88%" }}
+              role="group"
+              aria-label="Bild verschieben"
+              onPointerDown={beginMediaDrag}
+              onPointerMove={moveMediaDrag}
+              onPointerUp={endMediaDrag}
+              onPointerCancel={endMediaDrag}
             >
-              ↘
-            </button>
-          </div>
+              <span>BILD</span>
+            </div>
+          )}
         </div>
 
-        <div className="story-editor-controls">
-          <label>
-            <span>GRÖSSE</span>
+        <div className="story-controls-panel">
+          <div className="story-toggle-grid">
+            <button
+              type="button"
+              className={!options.showFocusDetails ? "active" : ""}
+              onClick={() => toggle("showFocusDetails", false)}
+            >
+              Fokusdetails aus
+            </button>
+            <button
+              type="button"
+              className={options.showFocusDetails ? "active" : ""}
+              onClick={() => toggle("showFocusDetails", true)}
+            >
+              Fokusdetails anzeigen
+            </button>
+          </div>
+
+          <div className="story-toggle-grid four">
+            <button
+              type="button"
+              className={options.showStreak ? "active" : ""}
+              onClick={() => toggle("showStreak", !options.showStreak)}
+            >
+              Streak
+            </button>
+            <button
+              type="button"
+              className={options.showUsername ? "active" : ""}
+              disabled={!username}
+              title={username ? undefined : "Kein Benutzername hinterlegt"}
+              onClick={() => toggle("showUsername", !options.showUsername)}
+            >
+              Benutzername
+            </button>
+            <button
+              type="button"
+              className={options.background === "dark" ? "active" : ""}
+              onClick={() => setBackground("dark")}
+            >
+              ASAS Schwarz
+            </button>
+            <button
+              type="button"
+              className={options.background === "photo" ? "active" : ""}
+              onClick={() => setBackground("photo")}
+            >
+              Eigenes Foto
+            </button>
+          </div>
+
+          <label className="story-source-button compact">
+            <span>{media ? "Foto oder Video ändern" : "Foto oder Video laden"}</span>
             <input
-              type="range"
-              min="58"
-              max="112"
-              value={Math.round(placement.scale * 100)}
-              onChange={(event) => setPlacement((current) => ({
-                ...current,
-                scale: Number(event.target.value) / 100,
-              }))}
+              ref={fileInputRef}
+              type="file"
+              accept="image/*,video/*"
+              onChange={(event) => {
+                loadMedia(event.target.files?.[0]);
+                event.target.value = "";
+              }}
             />
           </label>
-          <button onClick={() => setPlacement(DEFAULT_PLACEMENT)}>Zurücksetzen</button>
         </div>
 
         <div className="story-export-actions">
-          <button className="story-export-button" disabled={!media || busy} onClick={generate}>
+          <button
+            type="button"
+            className="story-export-button"
+            disabled={busy || (options.background === "photo" && !media)}
+            onClick={() => void generate()}
+          >
             {busy
               ? "Wird erstellt …"
-              : media?.kind === "video"
+              : media?.kind === "video" && options.background === "photo"
                 ? "Story-Video erstellen"
-                : "Story-Bild erstellen"}
+                : "Exportieren"}
           </button>
-          <button className="story-overlay-export-button" disabled={busy} onClick={saveTransparentOverlay}>
-            Overlay als PNG speichern
-          </button>
-          {overlayDownload && (
-            <a className="story-overlay-ready" href={overlayDownload.url} download={overlayDownload.filename}>
-              Transparentes PNG erneut laden
-            </a>
+          {canShareFiles && (
+            <button
+              type="button"
+              className="story-overlay-export-button"
+              disabled={busy || (options.background === "photo" && !media)}
+              onClick={() => void share()}
+            >
+              Teilen
+            </button>
           )}
         </div>
-        <p className="story-privacy">Transparente Overlays. Keine Boxen. Fokusnamen bleiben privat.</p>
+
+        <p className="story-privacy">
+          Standard: keine Fokusnamen. Eigenständige Performance-Poster, kein Dashboard-Screenshot.
+        </p>
         {error && <p className="share-error" role="alert">{error}</p>}
 
         {rendered && (
@@ -871,15 +924,14 @@ export function StoryStudio({
               // eslint-disable-next-line @next/next/no-img-element
               <img src={rendered.url} alt="Fertiges ASAS Story-Bild" />
             )}
-            {rendered.kind === "video" && !rendered.audioIncluded && (
-              <p>Dein Browser hat den Clip ohne Ton erstellt. Das Original bleibt unverändert.</p>
-            )}
             <div>
               <a download={`asas-tag-${cycleDay}.${rendered.extension}`} href={rendered.url}>
-                {rendered.kind === "video" ? "Video speichern" : "Bild speichern"}
+                Auf Gerät speichern
               </a>
-              {typeof navigator !== "undefined" && navigator.share && (
-                <button onClick={share}>Direkt teilen</button>
+              {canShareFiles && (
+                <button type="button" onClick={() => void share()}>
+                  Teilen
+                </button>
               )}
             </div>
           </div>

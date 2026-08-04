@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8" />
+  <title>ASAS Share Poster Preview</title>
+  <style>
+    html, body { margin: 0; background: #050608; color: #f3f5f7; font-family: Geist, Inter, Helvetica Neue, Arial, sans-serif; }
+    h1 { font-size: 16px; font-weight: 650; margin: 28px 32px 6px; letter-spacing: 0.06em; }
+    p { margin: 0 32px 28px; color: #8b929d; font-size: 13px; }
+    .row { display: flex; gap: 28px; padding: 0 32px 48px; }
+    figure { margin: 0; }
+    figcaption { margin-top: 12px; font-family: ui-monospace, monospace; font-size: 11px; color: #8b929d; letter-spacing: 0.08em; }
+    canvas { width: 270px; height: 480px; background: #080a0e; border: 1px solid rgba(255,255,255,0.1); }
+  </style>
+</head>
+<body>
+  <h1>ASAS SHARE POSTER · BEISPIEL TAG 02</h1>
+  <p>Nur die drei Motive — kein Dashboard. Fokusdetails aus.</p>
+  <div class="row">
+    <figure><canvas id="heute" width="1080" height="1920"></canvas><figcaption>HEUTE</figcaption></figure>
+    <figure><canvas id="momentum" width="1080" height="1920"></canvas><figcaption>MOMENTUM</figcaption></figure>
+    <figure><canvas id="zyklus" width="1080" height="1920"></canvas><figcaption>ZYKLUS</figcaption></figure>
+  </div>
+  <script>
+    const W = 1080, H = 1920;
+    const SAFE = { top: 220, right: 72, bottom: 280, left: 72 };
+    const C = { bg: "#080a0e", text: "#F3F5F7", muted: "#8B929D", accent: "#6B83FF", off: "rgba(243,245,247,0.16)" };
+    const SANS = "Geist, Inter, Helvetica Neue, Arial, sans-serif";
+    const MONO = "ui-monospace, SFMono-Regular, Menlo, monospace";
+
+    function slant(ctx, x, y, w, h, fill, stroke) {
+      const s = Math.max(3, h * 0.28);
+      ctx.beginPath();
+      ctx.moveTo(x + s, y);
+      ctx.lineTo(x + w + s, y);
+      ctx.lineTo(x + w - s, y + h);
+      ctx.lineTo(x - s, y + h);
+      ctx.closePath();
+      if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+      if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = 1.5; ctx.stroke(); }
+    }
+
+    function header(ctx, right, leftSub) {
+      ctx.fillStyle = C.text;
+      ctx.font = `700 34px ${SANS}`;
+      ctx.fillText("ASAS", SAFE.left, SAFE.top + 28);
+      if (leftSub) {
+        ctx.fillStyle = C.muted;
+        ctx.font = `600 18px ${MONO}`;
+        ctx.fillText(leftSub, SAFE.left, SAFE.top + 62);
+      }
+      ctx.textAlign = "right";
+      ctx.fillStyle = C.muted;
+      ctx.font = `600 22px ${MONO}`;
+      ctx.fillText(right, W - SAFE.right, SAFE.top + 32);
+      ctx.textAlign = "left";
+    }
+
+    function hero(ctx, primary, label) {
+      ctx.fillStyle = C.text;
+      ctx.font = `700 188px ${SANS}`;
+      ctx.fillText(primary, SAFE.left, 820);
+      ctx.fillStyle = C.muted;
+      ctx.font = `650 30px ${SANS}`;
+      ctx.fillText(label, SAFE.left, 888);
+    }
+
+    function foot(ctx, lines) {
+      lines.forEach((line, i) => {
+        ctx.fillStyle = i === 0 ? C.text : C.muted;
+        ctx.font = `600 24px ${MONO}`;
+        ctx.fillText(line, SAFE.left, 1280 + i * 48);
+      });
+    }
+
+    function bg(ctx) {
+      ctx.fillStyle = C.bg;
+      ctx.fillRect(0, 0, W, H);
+    }
+
+    function heute(ctx) {
+      bg(ctx);
+      header(ctx, "TAG 02 / 30");
+      hero(ctx, "3 / 3", "HEUTE GEHALTEN");
+      const width = W - SAFE.left - SAFE.right;
+      const gap = 14;
+      const sw = (width - gap * 2) / 3;
+      for (let i = 0; i < 3; i++) {
+        slant(ctx, SAFE.left + i * (sw + gap), 980, sw, 10, i === 2 ? C.accent : C.text, null);
+      }
+      foot(ctx, ["100 % UMSETZUNG"]);
+    }
+
+    function momentum(ctx) {
+      bg(ctx);
+      header(ctx, "7-TAGE-MOMENTUM");
+      hero(ctx, "7", "TAGE KONSEQUENT");
+      const width = W - SAFE.left - SAFE.right;
+      const gap = 12;
+      const mw = (width - gap * 6) / 7;
+      for (let i = 0; i < 7; i++) {
+        slant(ctx, SAFE.left + i * (mw + gap), 980, mw, 56, i === 6 ? C.accent : C.text, null);
+      }
+      foot(ctx, ["100 % QUOTE", "OHNE AUSLASSER"]);
+    }
+
+    function zyklus(ctx) {
+      bg(ctx);
+      header(ctx, "TAG 02 / 30", "ZYKLUS 01");
+      hero(ctx, "100 %", "BISHERIGE UMSETZUNG");
+      foot(ctx, ["2 VOLLE TAGE", "KEIN FOKUS GEBROCHEN"]);
+      const width = W - SAFE.left - SAFE.right;
+      const gap = 4;
+      const mw = (width - gap * 29) / 30;
+      const y = H - SAFE.bottom - 18;
+      for (let i = 0; i < 30; i++) {
+        const fill = i === 0 ? C.text : i === 1 ? C.accent : null;
+        slant(ctx, SAFE.left + i * (mw + gap), y, Math.max(4, mw), 14, fill, fill ? null : C.off);
+      }
+    }
+
+    heute(document.getElementById("heute").getContext("2d"));
+    momentum(document.getElementById("momentum").getContext("2d"));
+    zyklus(document.getElementById("zyklus").getContext("2d"));
+  </script>
+</body>
+</html>

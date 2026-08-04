@@ -43,15 +43,25 @@ test("keeps Story Studio discoverable and accepts images and videos", async () =
 
   assert.match(source, /Share Studio/);
   assert.match(studio, /accept="image\/\*,video\/\*"/);
-  assert.match(studio, /Story-Video erstellen/);
-  assert.match(studio, /Overlay als PNG speichern/);
-  assert.match(studio, /asas-overlay-tag-/);
-  assert.match(studio, /context\.clearRect\(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT\)/);
-  assert.match(studio, /story-overlay-editor/);
+  assert.match(studio, /Exportieren|Story-Video erstellen/);
+  assert.match(studio, /Fokusdetails anzeigen/);
+  assert.match(studio, /ASAS Schwarz/);
+  assert.match(studio, /label: "Heute"/);
+  assert.match(studio, /label: "Momentum"/);
+  assert.match(studio, /label: "Zyklus"/);
   assert.match(studio, /trajectory/);
   assert.match(studio, /rhythm/);
+  assert.match(studio, /context\.clearRect\(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT\)/);
+  assert.match(studio, /story-overlay-editor/);
   assert.match(studio, /\/asas-wordmark-white\.png/);
+  assert.match(studio, /CANVAS_WIDTH = 1080/);
+  assert.match(studio, /CANVAS_HEIGHT = 1920/);
+  assert.doesNotMatch(studio, /Rank Drop|Daily Score|Mirror Result/);
   assert.doesNotMatch(source, /APP_TOUR_STEPS|<AppTour|OnboardingV2/);
+  assert.doesNotMatch(
+    source,
+    /<StoryStudio[\s\S]*focuses=|<StoryStudio[\s\S]*focusNames=/,
+  );
 });
 
 test("uses the seven-phase onboarding without simulated app data", async () => {
