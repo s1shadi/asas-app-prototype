@@ -213,7 +213,7 @@
   position: relative;
   z-index: 1;
   min-height: calc(100dvh - 56px);
-  padding: 8px 20px calc(58px + 28px + env(safe-area-inset-bottom));
+  padding: 8px 20px calc(var(--asas-nav-height) + 48px + env(safe-area-inset-bottom));
   animation: screen-in 240ms var(--asas-ease) both;
 }
 

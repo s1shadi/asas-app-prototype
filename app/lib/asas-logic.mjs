@@ -2,15 +2,15 @@ export const CYCLE_LENGTH = 30;
 
 export const SCORE_BY_COMPLETED = Object.freeze({
   0: 0,
-  1: 35,
-  2: 75,
+  1: 33,
+  2: 67,
   3: 100,
 });
 
 export const RESULT_BY_SCORE = Object.freeze({
   0: "Stillstand",
-  35: "Geringe Umsetzung",
-  75: "Gute Umsetzung",
+  33: "Geringe Umsetzung",
+  67: "Gute Umsetzung",
   100: "Vollständige Umsetzung",
 });
 
@@ -132,11 +132,123 @@ export function calculateStreaks(checks) {
   };
 }
 
+/** Daily score for one finalized check. Missed days are always 0. */
+export function getDailyPerformance(check) {
+  if (!check) return null;
+  if (check.status === "missed") {
+    return {
+      day: check.day,
+      score: 0,
+      completed: 0,
+      possible: 3,
+      status: "missed",
+      answers: check.answers ?? [false, false, false],
+    };
+  }
+  if (check.status !== "submitted") return null;
+  const completed = Number.isInteger(check.completed)
+    ? check.completed
+    : (check.answers ?? []).filter(Boolean).length;
+  return {
+    day: check.day,
+    score: scoreForCompleted(completed),
+    completed,
+    possible: 3,
+    status: "submitted",
+    answers: check.answers ?? [false, false, false],
+  };
+}
+
+/**
+ * Endgültig dokumentierte Zyklustage (submitted oder missed).
+ * Offene/zukünftige Tage und heutige noch nicht abgeschlossene Checks bleiben draußen.
+ */
+export function getFinalizedCycleDays({
+  checks,
+  cycleStartDay,
+  cycleEndDay,
+  currentDay,
+}) {
+  const byDay = new Map((checks ?? []).map((check) => [check.day, check]));
+  const lastDay = currentDay < cycleEndDay ? currentDay : cycleEndDay;
+  if (lastDay < cycleStartDay) return [];
+
+  const days = [];
+  for (let day = cycleStartDay; day <= lastDay; day = addDays(day, 1)) {
+    const check = byDay.get(day) ?? null;
+    if (day === currentDay) {
+      const today = getDailyPerformance(check);
+      if (today) days.push(today);
+      continue;
+    }
+    // Past days without an entry are treated as missed once the calendar day has closed.
+    const past = getDailyPerformance(
+      check ?? {
+        day,
+        status: "missed",
+        answers: [false, false, false],
+        completed: 0,
+        score: 0,
+      },
+    );
+    if (past) days.push(past);
+  }
+  return days;
+}
+
+function summarizeScoreAverage(days, window) {
+  const completedFocuses = days.reduce((sum, day) => sum + day.completed, 0);
+  const possibleFocuses = days.length * 3;
+  const percent = days.length
+    ? Math.round(days.reduce((sum, day) => sum + day.score, 0) / days.length)
+    : null;
+  return {
+    days,
+    scores: days.map((day) => day.score),
+    completedFocuses,
+    possibleFocuses,
+    percent,
+    dayCount: days.length,
+    window,
+  };
+}
+
+/** Rolling current performance: last N finalized days, else all since cycle start. */
+export function getRollingPerformance({ days, windowSize = 7 } = {}) {
+  const source = Array.isArray(days) ? days : [];
+  if (!source.length) {
+    return summarizeScoreAverage([], "empty");
+  }
+  if (source.length >= windowSize) {
+    return summarizeScoreAverage(source.slice(-windowSize), "rolling");
+  }
+  return summarizeScoreAverage(source, "since-start");
+}
+
+/** Full-cycle implementation rate from finalized days (focuses held / focuses possible). */
+export function getCyclePerformance({ days } = {}) {
+  const source = Array.isArray(days) ? days : [];
+  const completedFocuses = source.reduce((sum, day) => sum + day.completed, 0);
+  const possibleFocuses = source.length * 3;
+  const percent = possibleFocuses
+    ? Math.round((completedFocuses / possibleFocuses) * 100)
+    : null;
+  return {
+    days: source,
+    scores: source.map((day) => day.score),
+    completedFocuses,
+    possibleFocuses,
+    percent,
+    dayCount: source.length,
+    window: source.length ? "cycle" : "empty",
+  };
+}
+
 export function calculateMirror(checks, cycleLength = CYCLE_LENGTH) {
   const normalized = [...checks];
   const totalScore = normalized.reduce((sum, check) => sum + check.score, 0);
   const totalPercent = Math.round((totalScore / (cycleLength * 100)) * 100);
-  const consistentDays = normalized.filter((check) => check.score >= 75).length;
+  const consistentDays = normalized.filter((check) => check.score >= 67).length;
   const consistencyPercent = Math.round((consistentDays / cycleLength) * 100);
   const submitted = normalized.filter((check) => check.status === "submitted");
   const missed = normalized.filter((check) => check.status === "missed").length;
