@@ -15,7 +15,7 @@ Die Creator-Beta-Prüfung verwendet ausschließlich die getrennte Site `ASAS Cre
 7. Nur nach bestätigtem owner-only Zugriff die gespeicherte Version deployen.
 8. Deploymentstatus bis `succeeded` prüfen und anschließend den vollständigen Smoke Test ausführen.
 
-Final verifizierter Staging-Stand: Sites-Version 3, Source-Commit `deebee7994591cf615a1d1a98e94f327a2a20ac7`.
+Final verifizierter Staging-Stand: Sites-Version 4, Source-Commit `9c3cc15b824430910d228c44d4e4d07b53be8f9e`.
 
 ## Database
 
@@ -65,15 +65,17 @@ Nach jedem Deployment:
 8. Today, Chart, Streak, Checks, Fortschritt, Zyklus und 30-Tage-Tagesdetail prüfen.
 9. Story Studio mit Bild und Video testen; vollständige PNG/Video-Ausgabe und transparente Overlay-PNG exportieren.
 10. `GET /api/account` ausführen und owner-scoped Export prüfen.
-11. Abmelden und erneut anmelden; Daten müssen unverändert sein.
+11. Über `/signout-with-chatgpt?return_to=/` abmelden, private API-Sperre prüfen und erneut anmelden; Daten müssen unverändert sein.
 12. Mit USER_B Schritte 2–11 getrennt wiederholen.
 13. USER_A versucht USER_B-Zyklus-, Profil-, Avatar-, Export- und Delete-Ziele; jeder Versuch muss 403/404 liefern und USER_B unverändert lassen. Danach umgekehrt testen.
 14. Mit gefälschten Identitätsheadern ohne Session testen: 401.
 15. Account-Delete mit Testaccount ausführen; D1-Graph, Avatar und lokale ASAS-Keys müssen entfernt sein, Login-Konto bleibt bestehen.
 16. Worker-Logs auf 4xx/5xx, unerwartete 404-Assets und sensible Payloads prüfen.
-17. Lint, TypeScript, 38 Tests, Build und Produktionsaudit nochmals grün bestätigen.
+17. Lint, TypeScript, 39 Tests, Build und Produktionsaudit nochmals grün bestätigen.
 
 Zeitgebundene Schritte dürfen nicht durch Demo-Modus oder manipulierte Serverzeit umgangen werden.
+
+Letzter Nutzer-A-Core-Smoke am 11. August 2026: Check vor 20:00 Uhr gesperrt, danach 2/3 einmalig gespeichert, Reload und Tagesdetail mit 67 % korrekt, alle drei Story-Layouts sowie Bild-, MP4-, PNG-, Video- und Overlay-PNG-Flows erfolgreich.
 
 ## Rollback
 

@@ -40,14 +40,16 @@ Geschützt werden Identität, Profil und Avatar, Fokusdefinitionen, Zyklusdaten,
 | CSRF | Origin- und `Sec-Fetch-Site`-Prüfung; Sites-SameSite/Auth-Layer | automatisiert PASS; Edge blockiert anonyme Mutationen |
 | überlange/missgebildete Payload | Streaming-Limit, Typ-, Längen- und Enum-Prüfung | Negativtests PASS |
 | Mutationsmissbrauch | D1-Limits pro Owner/Aktion | kein globales App-IP-Limit; Plattform/WAF bleibt zuständig |
-| schädlicher Avatar | Body-Limit, MIME-Allowlist, Byte-Signatur, zufälliger Key, `nosniff` | PNG real PASS; JPEG/WebP/Negativmatrix hosted ausstehend |
+| schädlicher Avatar | Body-Limit, MIME-Allowlist, Byte-Signatur, zufälliger Key, `nosniff` | PNG/JPEG/WebP, Replace, falsche Signaturen, HTML, SVG, leer und übergroß mit Nutzer A real PASS |
 | fremder Avatarzugriff | Avatar-Key nie im Client; Abruf nur über Owner-Profil | Nutzer A real PASS; Hosted-Zweitnutzer ausstehend |
 | verwaiste Avatare | Race-Cleanup, altes Objekt nach Metadatenwechsel löschen, Delete-Cascade | Account-Delete real PASS; Replace-Race nur automatisiert |
 | XSS/Einbettung/Sniffing | React-Escaping, keine HTML-Injektion, CSP, DENY, `nosniff`, restriktive Policies | automatisierte Header-/Rendering-Tests PASS |
-| private Daten in Caches | `private, no-store`; Service Worker ignoriert `/api/`; Delete räumt lokale ASAS-Keys | Export/API und Löschfluss real PASS |
+| private Daten in Caches | `private, no-store`; Service Worker ignoriert `/api/`; Delete räumt lokale ASAS-Keys | Export/API und Löschfluss real PASS; nach Logout zeigte derselbe Browser nur den SIWC-Gate und `/api/state` blieb gesperrt |
 | inkonsistenter D1-Read nach Mutation | D1-Session `first-primary` | automatisiert und final deployed; weiter über Staging-Smokes beobachten |
+| doppelter Daily Check | Unique Owner/Cycle/Day, Idempotency-Key und unveränderlicher Submitted-Status | Nutzer-A-Submit und Reload real PASS; zweiter Hosted-UI-Submit nicht mehr angeboten; Repository-Duplikattest PASS |
+| Story-Medienabfluss | lokale File-/Object-URLs, Canvas und MediaRecorder ohne Story-Upload-API | Bild-, Video- und Overlay-Flow real PASS; Source-Review zeigt keinen Story-Uploadpfad |
 | Datenverlust bei Migration | versionierte SQL-Dateien, Fresh-/Legacy-Test, Backup-first-Runbook | Tests PASS; realer Admin-Export/Restore BLOCKED EXTERNAL |
-| Supply Chain | Lockfile, reproduzierbarer Worker-Build, portable lokale Geist-Assets, Produktionsaudit | Runtime-Audit 0; 4 moderate + 2 hohe Build-/Dev-Advisories akzeptiert |
+| Supply Chain | Lockfile, reproduzierbarer Worker-Build, portable lokale Geist-Assets, Produktionsaudit | Runtime-Audit 0; 4 moderate + 2 hohe Build-/Dev-Advisories akzeptiert; betroffene Build-Implementierungen nicht im Runtime-Bundle |
 
 ## Sicherheitsinvarianten
 

@@ -38,8 +38,11 @@ Export und Löschung wurden am 11. August 2026 mit Nutzer A in der isolierten St
 
 - Private HTTPS-Site mit echter ChatGPT-Anmeldung und genau einem zugelassenen Owner.
 - Neuer leerer D1-Account, Profil, Username-Cooldown, Zyklus und Reload-Persistenz bestätigt.
-- PNG-Avatar real nach R2 hochgeladen und owner-scoped mit 200 abgerufen.
+- PNG-, JPEG- und WebP-Avatare real nach R2 hochgeladen, ersetzt und nach Reload owner-scoped abgerufen; Fehlformate und Übergröße wurden abgelehnt.
 - Anonyme Requests sowie direkte Requests mit gefälschten `oai-authenticated-user-*`-Headern wurden am Sites-Edge mit 401 beendet.
+- Nach dem offiziellen Sites-Logout waren private Appdaten und `/api/state` nicht zugänglich; der erneute ChatGPT-Login stellte ausschließlich den serverseitigen Nutzer-A-Zustand wieder her.
+- Der Daily Check wurde erst im realen 20:00-Uhr-Fenster freigeschaltet und danach unveränderlich gespeichert; ein erneuter Submit war in der Hosted-UI nicht mehr erreichbar.
+- Story-Bild und -Video wurden aus lokalen Dateien per Object URL und Canvas/MediaRecorder verarbeitet; im geprüften Flow gab es keinen Story-Medienupload an D1, R2 oder eine externe API.
 - Account-Delete räumte die für den Test erzeugten D1-/R2-Daten auf.
 - Ein zweiter realer Nutzer und damit die gehostete Isolation gegen fremde IDs sind noch nicht geprüft.
 
@@ -52,6 +55,8 @@ Im Code gibt es keine automatische Aufbewahrungs- oder Löschfrist. Vor einer Cr
 - Aufbewahrung von D1-Time-Travel/Backups und Hosting-Logs,
 - Behandlung bereits gelöschter Accounts bei einem Restore,
 - Lösch-SLA und Kontaktweg.
+
+Eine spätere Retention Policy müsste D1-Nutzer, Profile, Zyklen, Fokusse, Checks und Mutation-Limits gemeinsam behandeln, aktive R2-Avatarobjekte einbeziehen und getrennte Regeln für Hosting-Logs sowie D1-Backups/Time-Travel berücksichtigen. Bis zu dieser Produktentscheidung werden diese Daten technisch ohne automatische Frist gespeichert; die bestehende Account-Löschung bleibt die einzige nutzergesteuerte Vollbereinigung.
 
 ## Technische Schutzmaßnahmen
 
