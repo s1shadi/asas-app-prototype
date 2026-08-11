@@ -149,3 +149,10 @@ test("exposes owner-scoped account export and confirmed deletion in the existing
   assert.match(storage, /window\.localStorage, window\.sessionStorage/);
   assert.match(storage, /startsWith\("asas"\)/);
 });
+
+test("starts every D1 repository session from the primary database", async () => {
+  const database = await readFile(new URL("../db/index.ts", import.meta.url), "utf8");
+
+  assert.match(database, /binding\.withSession\("first-primary"\)/);
+  assert.match(database, /drizzle\(consistentDb as never/);
+});
