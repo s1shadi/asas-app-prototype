@@ -487,3 +487,52 @@
     animation: none;
   }
 }
+.sync-banner {
+  position: sticky;
+  top: calc(env(safe-area-inset-top) + 76px);
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 18px 10px;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--asas-danger) 42%, var(--asas-border));
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--asas-bg) 92%, var(--asas-danger));
+  color: var(--asas-text-secondary);
+  font-size: 12px;
+}
+
+.sync-banner button {
+  flex: 0 0 auto;
+  border: 0;
+  background: transparent;
+  color: var(--asas-text);
+  font: inherit;
+  font-weight: 650;
+}
+
+.auth-required-screen {
+  gap: 14px;
+  padding: 32px;
+  text-align: center;
+}
+
+.auth-required-screen h1 {
+  margin: 18px 0 0;
+  font-size: 28px;
+}
+
+.auth-required-screen p {
+  max-width: 340px;
+  margin: 0;
+  color: var(--asas-text-secondary);
+  line-height: 1.55;
+}
+
+.auth-required-screen .primary-button {
+  width: min(100%, 320px);
+  margin-top: 8px;
+  text-decoration: none;
+}

@@ -37,6 +37,42 @@ export function calculateMirror(checks: DailyCheck[], cycleLength?: number): {
   streaks: ReturnType<typeof calculateStreaks>;
   level: string;
 };
+export type DailyPerformance = {
+  day: string;
+  score: number;
+  completed: number;
+  possible: number;
+  status: "submitted" | "missed";
+  answers: boolean[];
+};
+export function getDailyPerformance(check?: DailyCheck | null): DailyPerformance | null;
+export function getFinalizedCycleDays(input: {
+  checks: DailyCheck[];
+  cycleStartDay: string;
+  cycleEndDay: string;
+  currentDay: string;
+}): DailyPerformance[];
+export function getRollingPerformance(input?: {
+  days?: DailyPerformance[];
+  windowSize?: number;
+}): {
+  days: DailyPerformance[];
+  scores: number[];
+  completedFocuses: number;
+  possibleFocuses: number;
+  percent: number | null;
+  dayCount: number;
+  window: "empty" | "rolling" | "since-start";
+};
+export function getCyclePerformance(input?: { days?: DailyPerformance[] }): {
+  days: DailyPerformance[];
+  scores: number[];
+  completedFocuses: number;
+  possibleFocuses: number;
+  percent: number | null;
+  dayCount: number;
+  window: "empty" | "cycle";
+};
 
 export type DailyCheck = {
   day: string;
@@ -45,4 +81,5 @@ export type DailyCheck = {
   completed: number;
   score: number;
   submittedAt: string | null;
+  reflection?: string;
 };

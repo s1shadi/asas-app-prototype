@@ -7,10 +7,14 @@ if [[ "${SITES_ENV_READY:-}" != "1" ]]; then
   exec "${script_dir}/sites-env.sh" -- "$0" "$@"
 fi
 
-command -v timeout >/dev/null || {
+timeout_command="$(command -v timeout || true)"
+if [[ -z "${timeout_command}" && -x "${SITES_PROJECT_ROOT}/.sites-runtime/bin/timeout" ]]; then
+  timeout_command="${SITES_PROJECT_ROOT}/.sites-runtime/bin/timeout"
+fi
+if [[ -z "${timeout_command}" ]]; then
   echo "build-verified.sh requires GNU timeout." >&2
   exit 69
-}
+fi
 
 vinext="${SITES_PROJECT_ROOT}/node_modules/.bin/vinext"
 if [[ ! -x "${vinext}" ]]; then
@@ -19,7 +23,7 @@ if [[ ! -x "${vinext}" ]]; then
 fi
 
 echo "Running bounded vinext build..."
-timeout \
+"${timeout_command}" \
   --signal=TERM \
   --kill-after="${SITES_BUILD_KILL_AFTER:-10s}" \
   "${SITES_BUILD_TIMEOUT:-3m}" \

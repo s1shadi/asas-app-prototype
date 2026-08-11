@@ -11,14 +11,13 @@ import {
   dateKeyLocal,
   getCyclePerformance,
   getFinalizedCycleDays,
-  getRollingPerformance,
   reconcileMissedChecks,
   resultForScore,
   scoreForCompleted,
 } from "./lib/asas-logic.mjs";
 import { clearState, loadState, saveState } from "./lib/storage";
 import { migrateAppState } from "./lib/onboarding-migration.mjs";
-import { BookOpen, ChevronLeft, ChevronRight, CircleHelp, Infinity as InfinityIcon, Info, Lock, Share2, Shield, UserRound, Bell, X } from "lucide-react";
+import { Bell, BookOpen, Check, ChevronLeft, ChevronRight, CircleHelp, Flame, Info, Lock, Share2, Shield, UserRound, X } from "lucide-react";
 import { StoryStudio } from "./story-studio";
 
 type FocusKind = "main" | "stability" | "discipline";
@@ -55,6 +54,7 @@ type Cycle = {
   endDay: string;
   timezone: string;
   checkTime: string;
+  status?: "planned" | "active" | "completed";
   frameImpulse: FrameImpulse;
   focuses: Focus[];
 };
@@ -64,6 +64,7 @@ type Draft = {
   focusSteps: number[];
   checkTime: string;
   startChoice: "today" | "tomorrow";
+  cycleIdempotencyKey: string;
   notificationPermission: NotificationPermission | "unsupported";
 };
 
@@ -98,6 +99,7 @@ type AppState = {
 
 const FOCUS_KINDS: FocusKind[] = ["main", "stability", "discipline"];
 
+
 const EMPTY_PROFILE: UserProfile = {
   username: "",
   displayName: "",
@@ -125,6 +127,7 @@ const createInitialState = (): AppState => ({
     focusSteps: [0, 0, 0],
     checkTime: "21:00",
     startChoice: "today",
+    cycleIdempotencyKey: "",
     notificationPermission: "default",
   },
   cycle: null,
@@ -251,8 +254,6 @@ const formatDay = (day: string) =>
 const formatDays = (value: number) => `${value} ${value === 1 ? "Tag" : "Tage"}`;
 const formatFullDays = (value: number) =>
   `${value} ${value === 1 ? "voller Tag" : "volle Tage"}`;
-const formatCompleteDays = (value: number) =>
-  `${value} ${value === 1 ? "vollständiger Tag" : "vollständige Tage"}`;
 const formatStreakDays = (value: number) =>
   `${value} ${value === 1 ? "Tag Streak" : "Tage Streak"}`;
 
@@ -391,26 +392,54 @@ const premiumSmoothPath = (
   return path;
 };
 
-const CHART_VISUAL_PREVIEW_SCORES = Object.freeze([28, 42, 38, 57, 66, 82, 100]);
-
-/** Dev-only visual chart series. Never used as live user data. */
-const isChartVisualPreviewEnabled = () => {
-  if (typeof window === "undefined") return false;
-  if (process.env.NODE_ENV !== "development") return false;
-  const params = new URLSearchParams(window.location.search);
-  return params.get("chartDemo") === "1" || window.location.hash === "#chart-demo";
-};
-
 const currentMinutes = (date: Date) => date.getHours() * 60 + date.getMinutes();
 
 const createLocalId = () => {
+  if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
   const bytes = new Uint8Array(16);
   if (globalThis.crypto?.getRandomValues) {
     globalThis.crypto.getRandomValues(bytes);
     return [...bytes].map((value) => value.toString(16).padStart(2, "0")).join("");
   }
-  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+  throw new Error("Sichere Zufallswerte sind auf diesem Gerät nicht verfügbar.");
 };
+
+type ServerSnapshot = {
+  profile: UserProfile | null;
+  cycle: Cycle | null;
+  checks: DailyCheck[];
+  mirror: ReturnType<typeof calculateMirror> | null;
+  canStartNewCycle: boolean;
+  serverNow: string;
+};
+
+function applyServerSnapshot(current: AppState, snapshot: ServerSnapshot): AppState {
+  if (!snapshot.cycle) {
+    return {
+      ...current,
+      status: "onboarding",
+      cycle: null,
+      checks: [],
+      profile: snapshot.profile ?? current.profile,
+    };
+  }
+  return {
+    ...current,
+    status: "active",
+    onboardingStep: 6,
+    cycle: snapshot.cycle,
+    checks: snapshot.checks,
+    profile: snapshot.profile ?? current.profile,
+    draft: {
+      ...current.draft,
+      focuses: snapshot.cycle.focuses.map((focus) => ({ ...focus })),
+      focusSteps: [3, 3, 3],
+      checkTime: snapshot.cycle.checkTime,
+      cycleIdempotencyKey: "",
+    },
+    demo: { enabled: false, nowIso: snapshot.serverNow },
+  };
+}
 
 type PrimaryTab = "today" | "cycle" | "progress";
 type AppTab = PrimaryTab | "profile";
@@ -671,10 +700,14 @@ function Onboarding({
   state,
   update,
   onStart,
+  starting,
+  startError,
 }: {
   state: AppState;
   update: (recipe: (current: AppState) => AppState) => void;
-  onStart: () => void;
+  onStart: () => void | Promise<void>;
+  starting: boolean;
+  startError: string;
 }) {
   const step = state.onboardingStep;
   const setStep = (next: number) =>
@@ -847,7 +880,14 @@ function Onboarding({
           <button onClick={requestNotifications}>Erinnerung aktivieren</button>
         )}
       </section>
-      <button className="ob-primary" disabled={!allFocusesReady} onClick={onStart}>Zyklus starten</button>
+      {startError && <p className="profile-error" role="alert">{startError}</p>}
+      <button
+        className="ob-primary"
+        disabled={!allFocusesReady || starting}
+        onClick={() => void onStart()}
+      >
+        {starting ? "Zyklus wird sicher angelegt …" : "Zyklus starten"}
+      </button>
     </OnboardingShell>
   );
 }
@@ -910,13 +950,17 @@ function DailyCheckFlow({
   onDismissHelp,
   onClose,
   onSubmit,
+  submitting,
+  submitError,
 }: {
   focuses: Focus[];
   day: string;
   showHelp: boolean;
   onDismissHelp: () => void;
   onClose: () => void;
-  onSubmit: (answers: boolean[], reflection: string) => void;
+  onSubmit: (answers: boolean[], reflection: string) => void | Promise<void>;
+  submitting: boolean;
+  submitError: string;
 }) {
   const [step, setStep] = useState(0);
   const [answers, setAnswers] = useState<boolean[]>([]);
@@ -1011,8 +1055,13 @@ function DailyCheckFlow({
             <p className="commitment-copy">
               Nach dem Speichern bleibt dieser Check unveränderlich.
             </p>
-            <button className="primary-button" onClick={() => onSubmit(answers, reflection.trim())}>
-              Antworten verbindlich speichern
+            {submitError && <p className="profile-error" role="alert">{submitError}</p>}
+            <button
+              className="primary-button"
+              disabled={submitting}
+              onClick={() => void onSubmit(answers, reflection.trim())}
+            >
+              {submitting ? "Wird sicher gespeichert …" : "Antworten verbindlich speichern"}
             </button>
           </div>
         )}
@@ -1254,7 +1303,7 @@ function CyclePerformanceChart({
     rebuildSamples();
     const frame = window.requestAnimationFrame(rebuildSamples);
     return () => window.cancelAnimationFrame(frame);
-  }, [line, documentedCount, yMin, yMax, plotPoints.length]);
+  }, [line, documentedCount, yMin, yMax, plotPoints]);
 
   const resolveScrubFromClientX = (clientX: number) => {
     const shell = shellRef.current;
@@ -1500,29 +1549,70 @@ function CyclePerformanceChart({
   );
 }
 
-function MomentumMiniChart({ values }: { values: number[] }) {
-  const width = 132;
-  const height = 44;
-  const pad = 2;
-  const max = Math.max(...values, 1);
-  const points = values.map((value, index) => ({
-    x: pad + (index / Math.max(1, values.length - 1)) * (width - pad * 2),
-    y: pad + (height - pad * 2) - (value / max) * (height - pad * 2),
+function RevolutPerformanceChart({ checks }: { checks: DailyCheck[] }) {
+  const values = [...checks]
+    .sort((a, b) => a.day.localeCompare(b.day))
+    .slice(-14)
+    .map((check) => (check.status === "submitted" ? check.score : 0));
+
+  const width = 420;
+  const height = 170;
+  const insetX = 0;
+  const insetY = 20;
+  const anchors = values.map((value, index) => ({
+    x: values.length === 1
+      ? width
+      : insetX + (index / (values.length - 1)) * (width - insetX * 2),
+    y: height - insetY - (value / 100) * (height - insetY * 2),
   }));
-  const line = smoothChartPath(points);
+  const points = anchors.flatMap((anchor, index) => {
+    if (index === 0) return [anchor];
+    const previous = anchors[index - 1];
+    const dx = anchor.x - previous.x;
+    const dy = anchor.y - previous.y;
+    const microMove = Math.min(3.2, Math.max(1.6, Math.abs(dy) * 0.08)) * (index % 2 ? -1 : 1);
+    return [
+      { x: previous.x + dx * 0.32, y: previous.y + dy * 0.32 + microMove },
+      { x: previous.x + dx * 0.68, y: previous.y + dy * 0.68 - microMove * 0.55 },
+      anchor,
+    ];
+  });
+  const line = points.length > 1 ? smoothChartPath(points) : "";
+  const area = line ? `${line} L${width},${height} L0,${height} Z` : "";
+  const latest = anchors.at(-1) ?? null;
+
   return (
-    <svg className="insight-mini-chart" viewBox={`0 0 ${width} ${height}`} aria-hidden="true">
-      {points.length > 0 && <path className="insight-mini-line" d={line} />}
+    <svg
+      className="today-performance"
+      viewBox={`0 0 ${width} ${height}`}
+      preserveAspectRatio="none"
+      aria-hidden="true"
+    >
+      <defs>
+        <linearGradient id="today-performance-fill" x1="0" x2="0" y1="0" y2="1">
+          <stop className="today-chart-fill-start" offset="0" />
+          <stop className="today-chart-fill-end" offset="1" />
+        </linearGradient>
+      </defs>
+      {[20, 85, 150].map((y) => (
+        <line className="today-chart-grid" x1="0" x2={width} y1={y} y2={y} key={y} />
+      ))}
+      {area && <path className="today-chart-area" d={area} />}
+      {line && <path className="today-chart-line" d={line} pathLength="1" />}
+      {latest && <line className="today-chart-guide" x1={latest.x} x2={latest.x} y1={latest.y} y2={height} />}
+      {latest && <circle className="today-chart-halo" cx={latest.x} cy={latest.y} r="9" />}
+      {latest && <circle className="today-chart-dot" cx={latest.x} cy={latest.y} r="3.5" />}
     </svg>
   );
 }
 
-function TodayView({
+function RevolutTodayView({
   state,
   now,
   onOpenCheck,
   onShare,
   onOpenProgress,
+  onStartNewCycle,
   canShare,
   showCycleStartedHelp,
   onDismissCycleStartedHelp,
@@ -1534,15 +1624,15 @@ function TodayView({
   onOpenCheck: () => void;
   onShare: () => void;
   onOpenProgress: (day?: string) => void;
+  onStartNewCycle: () => void;
   canShare: boolean;
   showCycleStartedHelp: boolean;
   onDismissCycleStartedHelp: () => void;
   showStoryHelp: boolean;
   onDismissStoryHelp: () => void;
 }) {
-  const focusesRef = useRef<HTMLElement>(null);
-  const swipeRef = useRef<HTMLDivElement>(null);
-  const [swipeIndex, setSwipeIndex] = useState(0);
+  const [openFocus, setOpenFocus] = useState<string | null>(null);
+  const focusSystemRef = useRef<HTMLElement>(null);
   const cycle = state.cycle!;
   const today = dateKeyLocal(now);
   const day = Math.max(1, Math.min(CYCLE_LENGTH, cycleDayFor(cycle.startDay, today)));
@@ -1555,236 +1645,230 @@ function TodayView({
     checkTime: cycle.checkTime,
     existingCheck: existing,
   });
-  const heldToday = existing?.status === "submitted" ? existing.completed : 0;
-  const checkComplete = existing?.status === "submitted";
   const streaks = calculateStreaks(state.checks);
-  const mirrorUnlocked = today > cycle.endDay;
-  const rank = unresolvedRankStatus();
-  const chartVisualPreview = isChartVisualPreviewEnabled();
+  const progress = Math.max(0, Math.min(100, (day / CYCLE_LENGTH) * 100));
   const finalizedDays = getFinalizedCycleDays({
     checks: state.checks,
     cycleStartDay: cycle.startDay,
     cycleEndDay: cycle.endDay,
     currentDay: today,
   });
-  const rolling = getRollingPerformance({ days: finalizedDays, windowSize: 7 });
-  const performanceValue = chartVisualPreview
-    ? CHART_VISUAL_PREVIEW_SCORES.at(-1)!
-    : rolling.percent;
-  const performanceSummary = chartVisualPreview
-    ? "Nur Development · keine echten Nutzerdaten"
-    : `${rolling.completedFocuses} / ${rolling.possibleFocuses} ${
-        rolling.possibleFocuses === 1 ? "Fokus" : "Fokusse"
-      } umgesetzt`;
-  const homeChartSeries: ChartDayPoint[] = (chartVisualPreview
-    ? CHART_VISUAL_PREVIEW_SCORES.map((score, index) => ({
-        dayNumber: index + 1,
-        dayKey: null,
-        score,
-        completed: 0,
-        status: "preview" as const,
-        answers: null,
-      }))
-    : rolling.days.map((entry) => ({
-        dayNumber: cycleDayFor(cycle.startDay, entry.day),
-        dayKey: entry.day,
-        score: entry.score,
-        completed: entry.completed,
-        status: entry.status as "submitted" | "missed",
-        answers: entry.answers,
-      })));
-  const fullDays = state.checks.filter(
-    (check) => check.status === "submitted" && check.completed === 3,
-  ).length;
+  const performance = getCyclePerformance({ days: finalizedDays });
+  const performanceValue = performance.percent ?? 0;
+  const hasPerformance = performance.percent !== null;
+  const [animatedPerformance, setAnimatedPerformance] = useState(0);
 
-  const documentedWindow = Array.from({ length: 7 }, (_, index) => {
-    const dayKey = addDays(today, index - 6);
-    if (dayKey < cycle.startDay || dayKey > today) return null;
-    const check = state.checks.find((item) => item.day === dayKey) ?? null;
-    if (!check || (check.status !== "submitted" && check.status !== "missed")) return null;
-    return check;
-  }).filter((check): check is DailyCheck => Boolean(check));
+  useEffect(() => {
+    let frame = 0;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      frame = window.requestAnimationFrame(() => setAnimatedPerformance(performanceValue));
+      return () => window.cancelAnimationFrame(frame);
+    }
 
-  const submittedInWindow = documentedWindow.filter((check) => check.status === "submitted");
-  const momentumReady = submittedInWindow.length >= 3;
-  const momentumComplete = documentedWindow.length >= 7;
-  const recentRate = documentedWindow.length
-    ? Math.round(
-        documentedWindow.reduce(
-          (sum, check) => sum + (check.status === "submitted" ? check.score : 0),
-          0,
-        ) / documentedWindow.length,
-      )
-    : null;
-  const recentFullDays = submittedInWindow.filter((check) => check.completed === 3).length;
-  const momentumValues = documentedWindow.map((check) =>
-    check.status === "submitted" ? check.completed : 0,
-  );
-  const checksUntilMomentum = Math.max(0, 3 - submittedInWindow.length);
+    let startedAt: number | null = null;
+    const countUp = (timestamp: number) => {
+      startedAt ??= timestamp;
+      const elapsed = Math.min(1, (timestamp - startedAt) / 720);
+      setAnimatedPerformance(Math.round(performanceValue * (1 - Math.pow(1 - elapsed, 3))));
+      if (elapsed < 1) frame = window.requestAnimationFrame(countUp);
+    };
+    frame = window.requestAnimationFrame(countUp);
+    return () => window.cancelAnimationFrame(frame);
+  }, [performanceValue]);
 
-  const checkMinutes = (() => {
-    const [hours, minutes] = cycle.checkTime.split(":").map(Number);
-    return hours * 60 + minutes;
-  })();
-  const minutesNow = currentMinutes(now);
-  const minutesUntilOpen = Math.max(0, checkMinutes - minutesNow);
-  const hoursUntil = String(Math.floor(minutesUntilOpen / 60)).padStart(2, "0");
-  const minsUntil = String(minutesUntilOpen % 60).padStart(2, "0");
+  let buttonLabel = "Daily Check starten";
+  let buttonDisabled = false;
+  if (windowState === "planned") {
+    buttonLabel = `Start am ${formatDay(cycle.startDay)}`;
+    buttonDisabled = true;
+  } else if (windowState === "locked") {
+    buttonLabel = `Daily Check ab ${cycle.checkTime} Uhr`;
+    buttonDisabled = true;
+  } else if (windowState === "submitted") {
+    buttonLabel = "Tagesauswertung ansehen";
+  } else if (windowState === "missed") {
+    buttonLabel = "Frist abgelaufen";
+    buttonDisabled = true;
+  } else if (windowState === "cycle-ended") {
+    buttonLabel = "Zyklus abgeschlossen";
+    buttonDisabled = true;
+  }
 
-  const focusLabels: Record<FocusKind, string> = {
-    main: "Hauptfokus",
-    stability: "Stabilitätsfokus",
-    discipline: "Disziplinfokus",
-  };
-
-  const milestone =
-    streaks.implementation.current >= 7
-      ? { title: "7 Tage konsequent" }
-      : fullDays >= 10
-        ? { title: "10 vollständige Tage" }
-        : day >= 15
-          ? { title: "Zyklus zur Hälfte abgeschlossen" }
-          : streaks.implementation.longest > 0 &&
-              streaks.implementation.longest === streaks.implementation.current &&
-              streaks.implementation.current >= 2
-            ? { title: "Neue längste Streak" }
-            : { title: formatCompleteDays(fullDays) };
-
-  const insightCards = [
-    {
-      id: "momentum",
-      title: "7-Tage-Momentum",
-      body: !momentumReady ? (
-        <>
-          <strong>Dein Momentum entsteht.</strong>
-          <p>
-            Noch {checksUntilMomentum} {checksUntilMomentum === 1 ? "Check" : "Checks"}, bis ein
-            belastbarer Verlauf sichtbar wird.
-          </p>
-        </>
-      ) : (
-        <>
-          <strong>{recentRate === null ? "—" : `${recentRate} %`} Umsetzung</strong>
-          <p>{formatFullDays(recentFullDays)}</p>
-          <p>{formatStreakDays(streaks.implementation.current)}</p>
-          {!momentumComplete && <p>Vorläufiger Verlauf</p>}
-          <MomentumMiniChart values={momentumValues} />
-        </>
-      ),
-    },
-    {
-      id: "mirror",
-      title: mirrorUnlocked ? "Dein letzter Mirror" : "Mirror-Status",
-      body: mirrorUnlocked ? (
-        <>
-          <p>Dein Mirror verdichtet die Balance deiner drei Fokusse über den abgeschlossenen Zyklus.</p>
-          <button type="button" className="today-text-link" onClick={() => onOpenProgress()}>
-            Mirror öffnen <ChevronRight size={16} strokeWidth={1.75} />
-          </button>
-        </>
-      ) : (
-        <>
-          <p>Der Mirror wird nach Tag 30 freigeschaltet.</p>
-          <button type="button" className="today-text-link" onClick={() => onOpenProgress()}>
-            Fortschritt öffnen <ChevronRight size={16} strokeWidth={1.75} />
-          </button>
-        </>
-      ),
-    },
-    {
-      id: "rank",
-      title: "Dein Rangfortschritt",
-      body: (
-        <>
-          <strong>{rank.label}</strong>
-          <p>{rank.next}</p>
-        </>
-      ),
-    },
-    {
-      id: "milestone",
-      title: "Meilenstein",
-      body: (
-        <>
-          <strong>{milestone.title}</strong>
-          <button type="button" className="today-text-link" onClick={onShare} disabled={!canShare}>
-            Teilen <ChevronRight size={16} strokeWidth={1.75} />
-          </button>
-        </>
-      ),
-    },
-  ];
-
-  const handleSwipeScroll = () => {
-    const node = swipeRef.current;
-    if (!node) return;
-    const card = node.querySelector(".insight-card");
-    const width = card instanceof HTMLElement ? card.offsetWidth + 12 : 280;
-    setSwipeIndex(Math.round(node.scrollLeft / width));
-  };
+  const latestMissed = [...state.checks]
+    .reverse()
+    .find((check) => check.status === "missed");
+  const rank = unresolvedRankStatus();
 
   return (
-    <div className="view-stack today-view">
+    <div className="view-stack today-view today-view-revolut">
       {showCycleStartedHelp && (
         <ContextHelp
-          eyebrow="Erster Tag"
+          eyebrow="ERSTER TAG"
           title="Dein Zyklus läuft."
-          copy={`Heute zählt nur, deine drei Fokusse umzusetzen. Dein Daily Check öffnet um ${cycle.checkTime} Uhr.`}
+          copy={`Heute zählen deine drei Fokusse. Dein Daily Check öffnet um ${cycle.checkTime} Uhr.`}
           action="Meine Fokusse ansehen"
           onAction={() => {
+            setOpenFocus(cycle.focuses[0]?.id ?? null);
             onDismissCycleStartedHelp();
             window.requestAnimationFrame(() =>
-              focusesRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }),
+              focusSystemRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }),
             );
           }}
           onDismiss={onDismissCycleStartedHelp}
         />
       )}
 
-      <section className="today-hero" aria-label="Aktuelle Performance">
-        <div className="today-hero-copy">
-          <p className="today-performance-cycle">
-            Tag {String(day).padStart(2, "0")} / 30
-          </p>
-          <strong className="today-performance-rate">
-            {performanceValue === null ? "—" : `${performanceValue} %`}
-          </strong>
-          <h2 className="today-performance-title">Aktuelle Performance</h2>
-          <p className="today-performance-summary">{performanceSummary}</p>
-        </div>
-        {(chartVisualPreview || homeChartSeries.length > 0) && (
-          <div className="today-hero-chart">
-            <CyclePerformanceChart
-              daySeries={homeChartSeries}
-              focuses={cycle.focuses}
-              previewScores={chartVisualPreview ? CHART_VISUAL_PREVIEW_SCORES : null}
-              watermark={performanceValue}
-              variant="hero"
-            />
+      <section className="today-hero" aria-label="Aktuelle Zyklus-Performance">
+        <RevolutPerformanceChart checks={state.checks} />
+        <header className="today-hero-header">
+          <span><i /> ZYKLUS 01</span>
+          <time aria-label={`Zyklustag ${day} von 30`}>
+            <span>ZYKLUSTAG</span>
+            <b>{String(day).padStart(2, "0")}</b>
+            <small>/ 30</small>
+          </time>
+        </header>
+        {hasPerformance ? (
+          <div className="today-performance-value">
+            <span>PERFORMANCE</span>
+            <div><strong>{animatedPerformance}</strong><em>%</em></div>
+            <p><i /> HEUTE · {existing?.status === "submitted" ? resultForScore(existing.score) : "Linie halten"}</p>
+          </div>
+        ) : (
+          <div className="today-performance-value today-performance-empty">
+            <span>PERFORMANCE</span>
+            <strong>Noch keine Auswertung</strong>
+            <p>Dein erster Datenpunkt entsteht mit dem Daily Check.</p>
           </div>
         )}
-        <div className="today-performance-meta">
-          <span
-            className="today-performance-stat"
-            aria-label={`Aktuelle Streak: ${formatDays(streaks.implementation.current)}`}
-          >
-            <InfinityIcon className="today-performance-stat-icon" aria-hidden="true" strokeWidth={1.85} />
-            <em>{String(streaks.implementation.current).padStart(2, "0")}</em>
-          </span>
+        <div className="today-metrics">
+          <article>
+            <i className="metric-flame" aria-hidden="true"><Flame /></i>
+            <span>STREAK</span>
+            <strong>{streaks.checkIn.current}</strong>
+            <small>TAGE</small>
+          </article>
+          <article>
+            <i className="metric-check" aria-hidden="true"><Check /></i>
+            <span>CHECKS</span>
+            <strong>{existing?.status === "submitted" ? `${existing.completed}/3` : "—/3"}</strong>
+            <small>HEUTE</small>
+          </article>
+          <article>
+            <i className="metric-progress" aria-hidden="true"><AppIcon name="progress" /></i>
+            <span>FORTSCHRITT</span>
+            <strong>{Math.round(progress)}<b>%</b></strong>
+            <small>ZUM ZIEL</small>
+          </article>
         </div>
-        <div
-          className="today-hero-fade"
-          aria-hidden="true"
-          style={{
-            background:
-              "linear-gradient(to bottom, rgba(8, 11, 17, 0) 0%, rgba(8, 11, 17, 0.2) 38%, rgba(8, 11, 17, 0.42) 62%, rgba(8, 11, 17, 0.18) 84%, rgba(8, 11, 17, 0) 100%)",
-          }}
-        />
       </section>
 
-      {canShare && showStoryHelp && (
+      <section className={`check-action-card state-${windowState}`}>
+        <div>
+          <p>DAILY CHECK</p>
+          <span>Öffnet {cycle.checkTime} Uhr · Abgabe bis 00:00 Uhr</span>
+        </div>
+        <button
+          className="primary-button"
+          disabled={buttonDisabled}
+          onClick={windowState === "submitted" ? () => onOpenProgress(today) : onOpenCheck}
+        >
+          {buttonLabel}
+        </button>
+      </section>
+
+      {cycle.status === "completed" && (
+        <section className="check-action-card new-cycle-card">
+          <div>
+            <p>NÄCHSTER ZYKLUS</p>
+            <span>Dein Mirror bleibt gespeichert. Definiere jetzt drei neue Fokusse.</span>
+          </div>
+          <button className="primary-button" type="button" onClick={onStartNewCycle}>
+            Neuen Zyklus vorbereiten
+          </button>
+        </section>
+      )}
+
+      <section className="today-focus-system" ref={focusSystemRef}>
+        <header className="section-heading">
+          <p>DEINE DREI FOKUSSE</p>
+          <span>Heute</span>
+        </header>
+        <div className="focus-system-list">
+          {cycle.focuses.map((focus, index) => {
+            const result = existing?.status === "submitted" ? existing.answers[index] : null;
+            return (
+              <button
+                className={`focus-system-row ${focus.kind} ${openFocus === focus.id ? "expanded" : ""} ${result === true ? "held" : result === false ? "open" : "pending"}`}
+                key={focus.id}
+                aria-expanded={openFocus === focus.id}
+                onClick={() => setOpenFocus((current) => current === focus.id ? null : focus.id)}
+              >
+                <div className="focus-system-index">0{index + 1}</div>
+                <div>
+                  <span>{FOCUS_DEFINITIONS[focus.kind].shortTitle}</span>
+                  <h2>{focus.name}</h2>
+                  <p>{focus.dailyCriterion}</p>
+                  {openFocus === focus.id && (
+                    <div className="focus-quick-detail">
+                      <span><b>START</b>{focus.startPoint}</span>
+                      <span><b>TAG 30</b>{focus.goal}</span>
+                    </div>
+                  )}
+                </div>
+                <i aria-hidden="true">{result === true ? "✓" : result === false ? "—" : openFocus === focus.id ? "−" : "+"}</i>
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
+      {existing?.status === "submitted" && (
+        <section className="today-result-card">
+          <div>
+            <span>HEUTIGES ERGEBNIS</span>
+            <strong>{resultForScore(existing.score)}</strong>
+            <p>{dailyNarrative(cycle.focuses, existing.answers)}</p>
+            {existing.reflection && <blockquote>„{existing.reflection}“</blockquote>}
+          </div>
+          <button onClick={() => onOpenProgress(today)}>Tagesauswertung öffnen</button>
+        </section>
+      )}
+
+      {latestMissed?.day === addDays(today, -1) && (
+        <div className="missed-notice">
+          <span>Gestern nicht abgegeben</span>
+          <p>Der Tag wurde mit 0 Punkten gewertet. Heute beginnt eine neue Linie.</p>
+        </div>
+      )}
+
+      <section className="status-rail" aria-label="Mirror und Rang">
+        <button type="button" onClick={() => onOpenProgress()}>
+          <span>MIRROR</span>
+          <strong>{today > cycle.endDay ? "Freigeschaltet" : `Tag ${day}/30`}</strong>
+          <i aria-hidden="true">›</i>
+        </button>
+        <article>
+          <span>RANG</span>
+          <strong>{rank.label}</strong>
+          <i aria-hidden="true">—</i>
+        </article>
+      </section>
+
+      <section className="cockpit-actions" aria-label="Schnellaktionen">
+        <button disabled={!canShare} onClick={onShare}>
+          <span className="cockpit-action-icon" aria-hidden="true"><Share2 /></span>
+          <span>
+            <strong>Share Studio</strong>
+            <small>{canShare ? "Premium Overlay erstellen" : "Nach deinem ersten Check"}</small>
+          </span>
+          <i aria-hidden="true">›</i>
+        </button>
+      </section>
+
+      {canShare && showStoryHelp && !showCycleStartedHelp && (
         <ContextHelp
-          eyebrow="Share Studio"
+          eyebrow="SHARE STUDIO"
           title="Dein erstes Ergebnis ist bereit."
           copy="Erstelle daraus ein transparentes Premium-Overlay für deine Story."
           action="Share Studio öffnen"
@@ -1795,98 +1879,10 @@ function TodayView({
           onDismiss={onDismissStoryHelp}
         />
       )}
-
-      <section className="today-surface today-check-card" aria-label="Daily Check">
-        {checkComplete && existing ? (
-          <>
-            <span>Daily Check</span>
-            <strong>Heute abgeschlossen</strong>
-            <p>{heldToday} von 3 Fokussen gehalten</p>
-            <button type="button" className="today-check-button" onClick={() => onOpenProgress(today)}>
-              Tagesauswertung ansehen
-            </button>
-            {canShare && (
-              <button type="button" className="today-text-link" onClick={onShare}>
-                Auswertung teilen
-              </button>
-            )}
-          </>
-        ) : windowState === "open" ? (
-          <>
-            <span>Daily Check</span>
-            <strong>Dein Daily Check ist offen</strong>
-            <p>Bewerte jetzt deine drei Fokusse.</p>
-            <button type="button" className="today-check-button" onClick={onOpenCheck}>
-              Check starten
-            </button>
-          </>
-        ) : (
-          <>
-            <span>Daily Check</span>
-            <strong>
-              {windowState === "planned"
-                ? `Start am ${formatDay(cycle.startDay)}`
-                : windowState === "missed"
-                  ? "Frist abgelaufen"
-                  : windowState === "cycle-ended"
-                    ? "Zyklus abgeschlossen"
-                    : `Öffnet heute um ${cycle.checkTime} Uhr`}
-            </strong>
-            {windowState === "locked" && (
-              <p>Noch {hoursUntil}:{minsUntil} Stunden</p>
-            )}
-          </>
-        )}
-      </section>
-
-      <section
-        className="today-surface today-focuses-card"
-        ref={focusesRef}
-        aria-label="Deine drei Fokusse"
-      >
-        <header>
-          <h2>Deine drei Fokusse</h2>
-          <span>Heute</span>
-        </header>
-        <ul>
-          {cycle.focuses.map((focus, index) => {
-            const held = existing?.status === "submitted" ? existing.answers[index] : null;
-            const status =
-              held === true ? "held" : held === false ? "missed" : "open";
-            return (
-              <li className={`is-${status}`} key={focus.id}>
-                <div>
-                  <span>{focusLabels[focus.kind]}</span>
-                  <strong>{focus.name}</strong>
-                </div>
-                <em>
-                  <i />
-                  {status === "held" ? "Gehalten" : status === "missed" ? "Nicht gehalten" : "Offen"}
-                </em>
-              </li>
-            );
-          })}
-        </ul>
-      </section>
-
-      <section className="today-insights" aria-label="Weitere Einblicke">
-        <div className="insight-rail" ref={swipeRef} onScroll={handleSwipeScroll}>
-          {insightCards.map((card) => (
-            <article className="today-surface insight-card" key={card.id}>
-              <h3>{card.title}</h3>
-              <div className="insight-card-body">{card.body}</div>
-            </article>
-          ))}
-        </div>
-        <div className="insight-dots" aria-hidden="true">
-          {insightCards.map((card, index) => (
-            <i className={index === swipeIndex ? "is-active" : ""} key={card.id} />
-          ))}
-        </div>
-      </section>
     </div>
   );
 }
+
 
 function CycleView({ cycle, checks, now }: { cycle: Cycle; checks: DailyCheck[]; now: Date }) {
   const day = Math.max(1, Math.min(CYCLE_LENGTH, cycleDayFor(cycle.startDay, dateKeyLocal(now))));
@@ -2265,10 +2261,12 @@ function ProfileView({
   const [profileStatus, setProfileStatus] = useState<"idle" | "loading" | "saving" | "saved">("loading");
   const [profileError, setProfileError] = useState("");
   const [avatarPreview, setAvatarPreview] = useState("");
+  const [checkTimeStatus, setCheckTimeStatus] = useState<"idle" | "saving" | "saved">("idle");
+  const [checkTimeError, setCheckTimeError] = useState("");
   const [notificationStatus, setNotificationStatus] = useState<NotificationPermission | "unsupported">(
     () => typeof window !== "undefined" && "Notification" in window ? Notification.permission : "unsupported",
   );
-  const showPrototypeTools = true;
+  const showPrototypeTools = process.env.NODE_ENV === "development";
 
   useEffect(() => {
     let cancelled = false;
@@ -2325,7 +2323,7 @@ function ProfileView({
 
   const uploadAvatar = async (file?: File) => {
     if (!file) return;
-    if (!profile.usernameLocked) {
+    if (!profile.username) {
       setProfileError("Reserviere zuerst deinen Username und speichere das Profil.");
       return;
     }
@@ -2369,13 +2367,29 @@ function ProfileView({
       ...current,
       demo: { enabled: true, nowIso: iso },
     }));
-  const updateCheckTime = (checkTime: string) => {
+  const updateCheckTime = async (checkTime: string) => {
     if (checkTime < "20:00" || checkTime > "23:00") return;
-    update((current) => current.cycle ? ({
-      ...current,
-      cycle: { ...current.cycle, checkTime },
-      draft: { ...current.draft, checkTime },
-    }) : current);
+    setCheckTimeStatus("saving");
+    setCheckTimeError("");
+    try {
+      const response = await fetch("/api/cycles", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ cycleId: cycle.id, checkTime }),
+      });
+      const data = (await response.json().catch(() => ({}))) as {
+        state?: ServerSnapshot;
+        error?: string;
+      };
+      if (!response.ok || !data.state) {
+        throw new Error(data.error || "Check-Zeit konnte nicht gespeichert werden.");
+      }
+      update((current) => applyServerSnapshot(current, data.state!));
+      setCheckTimeStatus("saved");
+    } catch (error) {
+      setCheckTimeError(error instanceof Error ? error.message : "Check-Zeit konnte nicht gespeichert werden.");
+      setCheckTimeStatus("idle");
+    }
   };
   const demoDay = state.demo.enabled ? dateKeyLocal(new Date(state.demo.nowIso)) : cycle.startDay;
   const displayName = profile.displayName || draft.displayName || "Profil einrichten";
@@ -2436,12 +2450,16 @@ function ProfileView({
                 ) : (
                   <span>{(displayName || "A").slice(0, 1).toUpperCase()}</span>
                 )}
-                <label aria-label="Profilbild ändern">
-                  <span>+</span>
+                <label className="profile-avatar-action" aria-label="Profilbild ändern">
+                  <span className="profile-avatar-action-surface" aria-hidden="true">+</span>
                   <input
                     type="file"
                     accept="image/jpeg,image/png,image/webp"
-                    onChange={(event) => uploadAvatar(event.target.files?.[0])}
+                    onChange={(event) => {
+                      const file = event.currentTarget.files?.[0];
+                      event.currentTarget.value = "";
+                      void uploadAvatar(file);
+                    }}
                   />
                 </label>
               </div>
@@ -2513,9 +2531,17 @@ function ProfileView({
                 max="23:00"
                 step="300"
                 value={cycle.checkTime}
-                onChange={(event) => updateCheckTime(event.target.value)}
+                disabled={checkTimeStatus === "saving"}
+                onChange={(event) => void updateCheckTime(event.target.value)}
               />
-              <small>Öffnet täglich bis 00:00</small>
+              <small>
+                {checkTimeStatus === "saving"
+                  ? "Wird gespeichert …"
+                  : checkTimeStatus === "saved"
+                    ? "Gespeichert · öffnet täglich bis 00:00"
+                    : "Öffnet täglich bis 00:00"}
+              </small>
+              {checkTimeError && <p className="profile-error" role="alert">{checkTimeError}</p>}
             </label>
             <div className="profile-panel-row">
               <div>
@@ -2542,7 +2568,7 @@ function ProfileView({
         {page === "account" && (
           <section className="profile-panel">
             <p className="profile-dev-note">
-              Login, E-Mail und verknüpfte Konten folgen in der Mobile-App. Im Prototyp bleibt der Account lokal auf diesem Gerät.
+              Dein ASAS-Account verwendet die sichere Anmeldung der Hosting-Umgebung. Private Zyklusdaten sind deinem internen Nutzerkonto zugeordnet.
             </p>
           </section>
         )}
@@ -2551,11 +2577,11 @@ function ProfileView({
           <section className="profile-panel profile-copy-panel">
             <article>
               <strong>Fokusse</strong>
-              <p>Deine drei Fokusse bleiben in diesem Prototyp lokal auf dem Gerät gespeichert.</p>
+              <p>Deine drei Fokusse werden privat und accountgebunden gespeichert.</p>
             </article>
             <article>
               <strong>Daily Checks</strong>
-              <p>Tagesauswertungen und Mirror-Daten werden lokal gehalten und nicht an andere Nutzer weitergegeben.</p>
+              <p>Tagesauswertungen und Mirror-Rohdaten sind privat und werden nicht an andere Nutzer weitergegeben.</p>
             </article>
             <article>
               <strong>Profil</strong>
@@ -2735,9 +2761,11 @@ function ProfileView({
         </details>
       )}
 
-      <button className="danger-button" onClick={onReset}>
-        Testdaten vollständig löschen
-      </button>
+      {showPrototypeTools && (
+        <button className="danger-button" onClick={onReset}>
+          Lokale Testdaten löschen
+        </button>
+      )}
     </div>
   );
 }
@@ -2745,6 +2773,12 @@ function ProfileView({
 export default function AsasApp() {
   const [state, setState] = useState<AppState>(createInitialState);
   const [hydrated, setHydrated] = useState(false);
+  const [syncStatus, setSyncStatus] = useState<"loading" | "ready" | "error" | "unauthenticated">("loading");
+  const [syncError, setSyncError] = useState("");
+  const [cycleSaving, setCycleSaving] = useState(false);
+  const [cycleError, setCycleError] = useState("");
+  const [checkSaving, setCheckSaving] = useState(false);
+  const [checkError, setCheckError] = useState("");
   const [realNow, setRealNow] = useState(() => new Date());
   const [tab, setTab] = useState<AppTab>("today");
   const [profileReturnTab, setProfileReturnTab] = useState<AppTab>("today");
@@ -2760,20 +2794,97 @@ export default function AsasApp() {
     (recipe: (current: AppState) => AppState) => setState(recipe),
     [],
   );
+  const syncFromServer = useCallback(async (cachedState: AppState) => {
+    setSyncStatus("loading");
+    setSyncError("");
+    try {
+      const response = await fetch("/api/state", { cache: "no-store" });
+      const data = (await response.json().catch(() => ({}))) as {
+        state?: ServerSnapshot;
+        error?: string;
+      };
+      if (response.status === 401) {
+        setSyncStatus("unauthenticated");
+        setSyncError(data.error || "Anmeldung erforderlich.");
+        return;
+      }
+      if (!response.ok || !data.state) {
+        throw new Error(data.error || "Deine ASAS-Daten konnten nicht geladen werden.");
+      }
+
+      let snapshot = data.state;
+      if (!snapshot.cycle && cachedState.cycle) {
+        const migrationResponse = await fetch("/api/migrate", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            migrationKey: `local:${cachedState.cycle.id}`,
+            cycle: {
+              startDay: cachedState.cycle.startDay,
+              endDay: cachedState.cycle.endDay,
+              timezone: cachedState.cycle.timezone,
+              checkTime: cachedState.cycle.checkTime,
+              focuses: cachedState.cycle.focuses.map(({ kind, name, startPoint, goal, dailyCriterion }) => ({
+                kind,
+                name,
+                startPoint,
+                goal,
+                dailyCriterion,
+              })),
+            },
+            checks: cachedState.checks.map(({ day, status, answers, reflection }) => ({
+              day,
+              status,
+              answers,
+              reflection: reflection ?? "",
+            })),
+          }),
+        });
+        const migrationData = (await migrationResponse.json().catch(() => ({}))) as {
+          state?: ServerSnapshot;
+          error?: string;
+        };
+        if (!migrationResponse.ok || !migrationData.state) {
+          throw new Error(migrationData.error || "Lokale Daten konnten nicht sicher übertragen werden.");
+        }
+        snapshot = migrationData.state;
+      }
+
+      setState((current) => applyServerSnapshot(current, snapshot));
+      setSyncStatus("ready");
+    } catch (error) {
+      setSyncStatus("error");
+      setSyncError(error instanceof Error ? error.message : "ASAS ist gerade nicht erreichbar.");
+    }
+  }, []);
   const now = useMemo(
     () => (state.demo.enabled ? new Date(state.demo.nowIso) : realNow),
     [realNow, state.demo.enabled, state.demo.nowIso],
   );
 
   useEffect(() => {
-    loadState<Record<string, unknown>>()
-      .then((saved) => setState((current) => migrateAppState(saved, current)))
-      .finally(() => setHydrated(true));
-
+    let cancelled = false;
+    void (async () => {
+      let cached = createInitialState();
+      try {
+        const saved = await loadState<Record<string, unknown>>();
+        cached = migrateAppState(saved, cached);
+      } catch {
+        // A corrupt cache must never prevent the authoritative server state from loading.
+        cached = createInitialState();
+      }
+      if (cancelled) return;
+      setState(cached);
+      await syncFromServer(cached);
+      if (!cancelled) setHydrated(true);
+    })();
     if ("serviceWorker" in navigator) {
       navigator.serviceWorker.register("/sw.js").catch(() => undefined);
     }
-  }, []);
+    return () => {
+      cancelled = true;
+    };
+  }, [syncFromServer]);
 
   useEffect(() => {
     const timer = window.setInterval(() => setRealNow(new Date()), 30_000);
@@ -2782,7 +2893,7 @@ export default function AsasApp() {
 
   useEffect(() => {
     if (!hydrated) return;
-    void saveState(state);
+    void saveState(state).catch(() => undefined);
   }, [hydrated, state]);
 
   const visibleChecks = useMemo(() => {
@@ -2837,60 +2948,87 @@ export default function AsasApp() {
     );
   }, [hydrated, realNow, state.checks, state.cycle, state.demo.enabled]);
 
-  const startCycle = () => {
-    const realNow = new Date();
-    const realToday = dateKeyLocal(realNow);
-    const checkMinutes =
-      Number(state.draft.checkTime.slice(0, 2)) * 60 +
-      Number(state.draft.checkTime.slice(3));
-    const passed = currentMinutes(realNow) >= checkMinutes;
-    const startChoice = passed ? "tomorrow" : state.draft.startChoice;
-    const startDay = startChoice === "today" ? realToday : addDays(realToday, 1);
-    const cycle: Cycle = {
-      id: createLocalId(),
-      startDay,
-      endDay: addDays(startDay, CYCLE_LENGTH - 1),
-      timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "Europe/Berlin",
-      checkTime: state.draft.checkTime,
-      frameImpulse: { ...FRAME_IMPULSE, lines: [...FRAME_IMPULSE.lines] },
-      focuses: state.draft.focuses.map((focus) => ({ ...focus })),
-    };
+  const startCycle = async () => {
+    if (cycleSaving) return;
+    if (syncStatus !== "ready") {
+      setCycleError("ASAS muss verbunden sein, bevor der Zyklus sicher gestartet werden kann.");
+      return;
+    }
+    const idempotencyKey = state.draft.cycleIdempotencyKey || `cycle:${createLocalId()}`;
     setState((current) => ({
       ...current,
-      status: "active",
-      cycle,
-      checks: [],
-      help: {
-        cycleStarted: false,
-        dailyCheck: false,
-        progress: false,
-        story: false,
-        mirror: false,
-      },
-      demo: { enabled: false, nowIso: new Date().toISOString() },
+      draft: { ...current.draft, cycleIdempotencyKey: idempotencyKey },
     }));
+    setCycleSaving(true);
+    setCycleError("");
+    try {
+      const response = await fetch("/api/cycles", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "Europe/Berlin",
+          checkTime: state.draft.checkTime,
+          startChoice: state.draft.startChoice,
+          idempotencyKey,
+          focuses: state.draft.focuses.map(({ kind, name, startPoint, goal, dailyCriterion }) => ({
+            kind,
+            name,
+            startPoint,
+            goal,
+            dailyCriterion,
+          })),
+        }),
+      });
+      const data = (await response.json().catch(() => ({}))) as {
+        state?: ServerSnapshot;
+        error?: string;
+      };
+      if (!response.ok || !data.state) throw new Error(data.error || "Zyklus konnte nicht gestartet werden.");
+      setState((current) => applyServerSnapshot(current, data.state!));
+    } catch (error) {
+      setCycleError(error instanceof Error ? error.message : "Zyklus konnte nicht gestartet werden.");
+    } finally {
+      setCycleSaving(false);
+    }
   };
 
-  const submitCheck = (answers: boolean[], reflection: string) => {
-    if (!state.cycle) return;
-    const day = dateKeyLocal(now);
-    const completed = answers.filter(Boolean).length;
-    const check: DailyCheck = {
-      day,
-      status: "submitted",
-      answers,
-      completed,
-      score: scoreForCompleted(completed),
-      submittedAt: now.toISOString(),
-      reflection: reflection || undefined,
-    };
-    setState((current) => ({
-      ...current,
-      checks: [...current.checks.filter((item) => item.day !== day), check].sort(
-        (a, b) => a.day.localeCompare(b.day),
-      ),
-    }));
-    setCheckOpen(false);
+  const submitCheck = async (answers: boolean[], reflection: string) => {
+    if (!state.cycle || checkSaving) return;
+    if (syncStatus !== "ready") {
+      setCheckError("Keine Verbindung. Deine Antworten wurden noch nicht gespeichert.");
+      return;
+    }
+    setCheckSaving(true);
+    setCheckError("");
+    try {
+      const response = await fetch("/api/daily-checks", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          cycleId: state.cycle.id,
+          answers,
+          reflection,
+          idempotencyKey: `check:${createLocalId()}`,
+        }),
+      });
+      const data = (await response.json().catch(() => ({}))) as {
+        check?: DailyCheck;
+        error?: string;
+      };
+      if (!response.ok || !data.check) {
+        throw new Error(data.error || "Daily Check konnte nicht gespeichert werden.");
+      }
+      setState((current) => ({
+        ...current,
+        checks: [...current.checks.filter((item) => item.day !== data.check!.day), data.check!]
+          .sort((left, right) => left.day.localeCompare(right.day)),
+      }));
+      setCheckOpen(false);
+    } catch (error) {
+      setCheckError(error instanceof Error ? error.message : "Daily Check konnte nicht gespeichert werden.");
+    } finally {
+      setCheckSaving(false);
+    }
   };
 
   const reset = async () => {
@@ -2898,6 +3036,19 @@ export default function AsasApp() {
     setState(createInitialState());
     setTab("today");
     setResetOpen(false);
+  };
+
+  const prepareNextCycle = () => {
+    if (state.cycle?.status !== "completed" || syncStatus !== "ready") return;
+    const fresh = createInitialState();
+    setState((current) => ({
+      ...fresh,
+      profile: current.profile,
+      help: current.help,
+    }));
+    setCycleError("");
+    setTab("today");
+    window.requestAnimationFrame(() => window.scrollTo({ top: 0, behavior: "auto" }));
   };
 
   if (!hydrated) {
@@ -2909,8 +3060,38 @@ export default function AsasApp() {
     );
   }
 
+  if (syncStatus === "unauthenticated") {
+    return (
+      <main className="loading-screen auth-required-screen">
+        <span className="wordmark">ASAS</span>
+        <h1>Anmeldung erforderlich</h1>
+        <p>Deine Zyklen und Daily Checks werden sicher deinem Account zugeordnet.</p>
+        <a className="primary-button" href="/signin-with-chatgpt?return_to=%2F">Mit ChatGPT anmelden</a>
+      </main>
+    );
+  }
+
+  if (syncStatus === "error" && !state.cycle) {
+    return (
+      <main className="loading-screen auth-required-screen">
+        <span className="wordmark">ASAS</span>
+        <h1>Verbindung unterbrochen</h1>
+        <p role="alert">{syncError}</p>
+        <button className="primary-button" onClick={() => void syncFromServer(state)}>Erneut versuchen</button>
+      </main>
+    );
+  }
+
   if (state.status === "onboarding" || !state.cycle) {
-    return <Onboarding state={state} update={update} onStart={startCycle} />;
+    return (
+      <Onboarding
+        state={state}
+        update={update}
+        onStart={startCycle}
+        starting={cycleSaving}
+        startError={cycleError}
+      />
+    );
   }
 
   const today = dateKeyLocal(now);
@@ -2930,7 +3111,7 @@ export default function AsasApp() {
   const navigateToTab = (nextTab: AppTab, options?: { progressDay?: string | null }) => {
     if (nextTab === tab && !(nextTab === "progress" && options && "progressDay" in options)) return;
     if (nextTab === "profile" && tab !== "profile") {
-      setProfileReturnTab(tab === "profile" ? "today" : tab);
+      setProfileReturnTab(tab);
     }
     const currentIndex = PRIMARY_TABS.findIndex(({ id }) => id === tab);
     const nextIndex = PRIMARY_TABS.findIndex(({ id }) => id === nextTab);
@@ -2972,6 +3153,12 @@ export default function AsasApp() {
 
   return (
     <main className={`app-shell tab-${tab}${tab === "today" ? " ambient-today" : ""}${tab === "profile" ? " profile-open" : ""}`}>
+      {syncStatus === "error" && (
+        <div className="sync-banner" role="alert">
+          <span>{syncError} Änderungen sind bis zur Verbindung gesperrt.</span>
+          <button type="button" onClick={() => void syncFromServer(state)}>Erneut versuchen</button>
+        </div>
+      )}
       {tab === "profile" ? (
         <ProfileView
           state={state}
@@ -3034,12 +3221,16 @@ export default function AsasApp() {
             onTouchStart={handleSwipeStart}
           >
             {tab === "today" && (
-              <TodayView
+              <RevolutTodayView
                 state={visibleState}
                 now={now}
-                onOpenCheck={() => setCheckOpen(true)}
+                onOpenCheck={() => {
+                  setCheckError("");
+                  setCheckOpen(true);
+                }}
                 onShare={() => setShareOpen(true)}
                 onOpenProgress={(day) => navigateToTab("progress", { progressDay: day ?? null })}
+                onStartNewCycle={prepareNextCycle}
                 canShare={Boolean(latestCheck)}
                 showCycleStartedHelp={!state.help.cycleStarted}
                 onDismissCycleStartedHelp={() => dismissHelp("cycleStarted")}
@@ -3088,6 +3279,8 @@ export default function AsasApp() {
           onDismissHelp={() => dismissHelp("dailyCheck")}
           onClose={() => setCheckOpen(false)}
           onSubmit={submitCheck}
+          submitting={checkSaving}
+          submitError={checkError}
         />
       )}
       {shareOpen && latestCheck && (

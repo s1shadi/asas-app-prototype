@@ -1,21 +1,21 @@
-import { eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { getDb } from "../../../../db";
 import { profiles } from "../../../../db/schema";
 import { getServerEnv } from "../../../../server-env";
+import {
+  apiRoute,
+  ApiError,
+  assertSameOriginMutation,
+  privateJson,
+  readLimitedBytes,
+  requireCurrentUser,
+} from "../../../server/http";
+import { ensureUser, getProfileForUser } from "../../../server/repository";
+import { consumeMutationLimit } from "../../../server/rate-limit";
 
-const USER_EMAIL_HEADER = "oai-authenticated-user-email";
 const ALLOWED_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
 const MAX_AVATAR_BYTES = 5 * 1024 * 1024;
-
-function authenticatedEmail(request: Request) {
-  return request.headers.get(USER_EMAIL_HEADER)?.trim().toLowerCase() ?? null;
-}
-
-async function currentProfile(email: string) {
-  const db = getDb();
-  const [profile] = await db.select().from(profiles).where(eq(profiles.ownerEmail, email)).limit(1);
-  return profile ?? null;
-}
+const MAX_MULTIPART_BYTES = MAX_AVATAR_BYTES + 256 * 1024;
 
 function hasValidImageSignature(type: string, bytes: Uint8Array) {
   if (type === "image/jpeg") {
@@ -33,68 +33,91 @@ function hasValidImageSignature(type: string, bytes: Uint8Array) {
 }
 
 export async function GET(request: Request) {
-  const email = authenticatedEmail(request);
-  if (!email) return new Response("Unauthorized", { status: 401 });
+  return apiRoute(async () => {
+    const identity = requireCurrentUser(request);
+    const user = await ensureUser(identity);
+    const profile = await getProfileForUser(user.id);
+    if (!profile?.avatarKey) throw new ApiError(404, "Profilbild nicht gefunden.");
 
-  const profile = await currentProfile(email);
-  if (!profile?.avatarKey) return new Response("Not found", { status: 404 });
+    const object = await getServerEnv().BUCKET.get(profile.avatarKey);
+    if (!object) throw new ApiError(404, "Profilbild nicht gefunden.");
 
-  const object = await getServerEnv().BUCKET.get(profile.avatarKey);
-  if (!object) return new Response("Not found", { status: 404 });
-
-  const headers = new Headers();
-  object.writeHttpMetadata(headers);
-  headers.set("Cache-Control", "private, no-store");
-  headers.set("ETag", object.httpEtag);
-  headers.set("X-Content-Type-Options", "nosniff");
-  return new Response(object.body, { headers });
+    const headers = new Headers();
+    object.writeHttpMetadata(headers);
+    headers.set("Cache-Control", "private, no-store");
+    headers.set("Content-Disposition", "inline");
+    headers.set("ETag", object.httpEtag);
+    headers.set("X-Content-Type-Options", "nosniff");
+    headers.set("Content-Security-Policy", "default-src 'none'; sandbox");
+    return new Response(object.body, { headers });
+  });
 }
 
 export async function POST(request: Request) {
-  const email = authenticatedEmail(request);
-  if (!email) {
-    return Response.json({ error: "Anmeldung erforderlich." }, { status: 401 });
-  }
+  return apiRoute(async () => {
+    assertSameOriginMutation(request);
+    const identity = requireCurrentUser(request);
+    const declaredLength = Number(request.headers.get("content-length") ?? "0");
+    if (Number.isFinite(declaredLength) && declaredLength > MAX_MULTIPART_BYTES) {
+      throw new ApiError(413, "Das Profilbild darf maximal 5 MB groß sein.");
+    }
+    const user = await ensureUser(identity);
+    await consumeMutationLimit({
+      ownerId: user.id,
+      action: "avatar-upload",
+      max: 10,
+      windowMs: 60 * 60 * 1000,
+    });
+    const profile = await getProfileForUser(user.id);
+    if (!profile) throw new ApiError(409, "Reserviere zuerst deinen Username.");
 
-  const profile = await currentProfile(email);
-  if (!profile) {
-    return Response.json({ error: "Reserviere zuerst deinen Username." }, { status: 409 });
-  }
+    let formData: FormData;
+    try {
+      const multipartRequest = new Request(request.url, {
+        method: request.method,
+        headers: request.headers,
+        body: (await readLimitedBytes(request, MAX_MULTIPART_BYTES)).buffer,
+      });
+      formData = await multipartRequest.formData();
+    } catch (error) {
+      if (error instanceof ApiError) throw error;
+      throw new ApiError(400, "Ungültiger Upload.");
+    }
+    const file = formData.get("avatar");
+    if (!(file instanceof File)) throw new ApiError(400, "Kein Profilbild ausgewählt.");
+    if (!ALLOWED_TYPES.has(file.type) || file.size > MAX_AVATAR_BYTES) {
+      throw new ApiError(400, "Nutze JPG, PNG oder WebP bis maximal 5 MB.");
+    }
 
-  const formData = await request.formData();
-  const file = formData.get("avatar");
-  if (!(file instanceof File)) {
-    return Response.json({ error: "Kein Profilbild ausgewählt." }, { status: 400 });
-  }
-  if (!ALLOWED_TYPES.has(file.type) || file.size > MAX_AVATAR_BYTES) {
-    return Response.json(
-      { error: "Nutze JPG, PNG oder WebP bis maximal 5 MB." },
-      { status: 400 },
-    );
-  }
+    const fileBuffer = await file.arrayBuffer();
+    if (!hasValidImageSignature(file.type, new Uint8Array(fileBuffer))) {
+      throw new ApiError(400, "Die Datei ist kein gültiges Bild.");
+    }
 
-  const fileBuffer = await file.arrayBuffer();
-  if (!hasValidImageSignature(file.type, new Uint8Array(fileBuffer))) {
-    return Response.json({ error: "Die Datei ist kein gültiges Bild." }, { status: 400 });
-  }
+    const extension = file.type === "image/png" ? "png" : file.type === "image/webp" ? "webp" : "jpg";
+    const key = `profiles/${profile.id}/avatar/${crypto.randomUUID()}.${extension}`;
+    const bucket = getServerEnv().BUCKET;
+    await bucket.put(key, fileBuffer, { httpMetadata: { contentType: file.type } });
 
-  const extension = file.type === "image/png" ? "png" : file.type === "image/webp" ? "webp" : "jpg";
-  const key = `profiles/${profile.id}/avatar/${crypto.randomUUID()}.${extension}`;
-  const bucket = getServerEnv().BUCKET;
-  await bucket.put(key, fileBuffer, {
-    httpMetadata: { contentType: file.type },
+    const updatedAt = new Date().toISOString();
+    try {
+      const [updated] = await getDb()
+        .update(profiles)
+        .set({ avatarKey: key, updatedAt })
+        .where(and(
+          eq(profiles.id, profile.id),
+          eq(profiles.ownerId, user.id),
+          profile.avatarKey ? eq(profiles.avatarKey, profile.avatarKey) : isNull(profiles.avatarKey),
+        ))
+        .returning({ id: profiles.id });
+      if (!updated) throw new ApiError(409, "Das Profilbild wurde parallel geändert. Bitte versuche es erneut.");
+    } catch (error) {
+      await bucket.delete(key);
+      throw error;
+    }
+    if (profile.avatarKey && profile.avatarKey !== key) {
+      await bucket.delete(profile.avatarKey);
+    }
+    return privateJson({ avatarUrl: `/api/profile/avatar?v=${encodeURIComponent(updatedAt)}` });
   });
-
-  const updatedAt = new Date().toISOString();
-  const db = getDb();
-  try {
-    await db.update(profiles).set({ avatarKey: key, updatedAt }).where(eq(profiles.id, profile.id));
-  } catch (error) {
-    await bucket.delete(key);
-    throw error;
-  }
-  if (profile.avatarKey && profile.avatarKey !== key) {
-    await bucket.delete(profile.avatarKey);
-  }
-  return Response.json({ avatarUrl: `/api/profile/avatar?v=${encodeURIComponent(updatedAt)}` });
 }
