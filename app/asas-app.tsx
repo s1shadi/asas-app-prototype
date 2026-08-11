@@ -2339,8 +2339,17 @@ function ProfileView({
       const formData = new FormData();
       formData.set("avatar", file);
       const response = await fetch("/api/profile/avatar", { method: "POST", body: formData });
-      const data = (await response.json()) as { avatarUrl?: string; error?: string };
-      if (!response.ok || !data.avatarUrl) throw new Error(data.error || "Profilbild konnte nicht gespeichert werden.");
+      const data = (response.headers.get("content-type")?.includes("application/json")
+        ? await response.json()
+        : {}) as { avatarUrl?: string; error?: string };
+      if (!response.ok || !data.avatarUrl) {
+        throw new Error(
+          data.error
+            || (response.status === 413
+              ? "Das Profilbild darf maximal 5 MB groß sein."
+              : "Profilbild konnte nicht gespeichert werden."),
+        );
+      }
       update((current) => ({
         ...current,
         profile: { ...(current.profile ?? EMPTY_PROFILE), avatarUrl: data.avatarUrl! },

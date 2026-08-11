@@ -9,7 +9,8 @@ fi
 
 worker="${SITES_PROJECT_ROOT}/dist/server/index.js"
 hosting="${SITES_PROJECT_ROOT}/dist/.openai/hosting.json"
-font_asset="$(find "${SITES_PROJECT_ROOT}/dist/client/assets" -path '*_vinext_fonts*' -name '*.woff2' -print -quit 2>/dev/null || true)"
+geist_sans="${SITES_PROJECT_ROOT}/dist/client/fonts/geist-sans/Geist-Variable.woff2"
+geist_mono="${SITES_PROJECT_ROOT}/dist/client/fonts/geist-mono/GeistMono-Variable.woff2"
 
 [[ -f "${worker}" ]] || {
   echo "Missing Sites Worker entry: dist/server/index.js" >&2
@@ -19,8 +20,12 @@ font_asset="$(find "${SITES_PROJECT_ROOT}/dist/client/assets" -path '*_vinext_fo
   echo "Missing packaged Sites manifest: dist/.openai/hosting.json" >&2
   exit 66
 }
-[[ -n "${font_asset}" ]] || {
-  echo "Missing bundled Geist font assets in dist/client/assets." >&2
+[[ -f "${geist_sans}" ]] || {
+  echo "Missing hosted Geist Sans asset." >&2
+  exit 66
+}
+[[ -f "${geist_mono}" ]] || {
+  echo "Missing hosted Geist Mono asset." >&2
   exit 66
 }
 if rg -l --fixed-strings "/workspace/sites/" "${SITES_PROJECT_ROOT}/dist" >/dev/null; then
@@ -43,4 +48,4 @@ if (!worker.default || typeof worker.default.fetch !== "function") {
 }
 NODE
 
-echo "Validated Sites artifact: Worker, hosting manifest, and portable Geist assets are present."
+echo "Validated Sites artifact: Worker, hosting manifest, and hosted Geist assets are present."

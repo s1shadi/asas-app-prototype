@@ -136,6 +136,19 @@ test("keeps private profile data out of the offline cache", async () => {
   assert.match(avatarRoute, /X-Content-Type-Options/);
 });
 
+test("handles oversized avatar responses without exposing a JSON parser error", async () => {
+  const source = await readFile(new URL("../app/asas-app.tsx", import.meta.url), "utf8");
+  const uploadStart = source.indexOf("const uploadAvatar = async");
+  const uploadEnd = source.indexOf("const requestNotifications", uploadStart);
+  const uploadAvatar = source.slice(uploadStart, uploadEnd);
+
+  assert.ok(uploadStart >= 0 && uploadEnd > uploadStart);
+  assert.match(uploadAvatar, /response\.headers\.get\("content-type"\)/);
+  assert.match(uploadAvatar, /response\.status === 413/);
+  assert.match(uploadAvatar, /Das Profilbild darf maximal 5 MB groß sein\./);
+  assert.doesNotMatch(uploadAvatar, /const data = \(await response\.json\(\)\)/);
+});
+
 test("exposes owner-scoped account export and confirmed deletion in the existing profile UI", async () => {
   const source = await readFile(new URL("../app/asas-app.tsx", import.meta.url), "utf8");
   const storage = await readFile(new URL("../app/lib/storage.ts", import.meta.url), "utf8");
@@ -160,9 +173,19 @@ test("starts every D1 repository session from the primary database", async () =>
 test("bundles Geist through portable local font assets", async () => {
   const layout = await readFile(new URL("../app/layout.tsx", import.meta.url), "utf8");
   const validator = await readFile(new URL("../scripts/validate-artifact.sh", import.meta.url), "utf8");
+  const sans = await readFile(
+    new URL("../public/fonts/geist-sans/Geist-Variable.woff2", import.meta.url),
+  );
+  const mono = await readFile(
+    new URL("../public/fonts/geist-mono/GeistMono-Variable.woff2", import.meta.url),
+  );
 
   assert.match(layout, /geist\/font\/sans/);
   assert.match(layout, /geist\/font\/mono/);
   assert.doesNotMatch(layout, /next\/font\/google/);
   assert.match(validator, /internal workspace asset URL/);
+  assert.match(validator, /dist\/client\/fonts\/geist-sans\/Geist-Variable\.woff2/);
+  assert.match(validator, /dist\/client\/fonts\/geist-mono\/GeistMono-Variable\.woff2/);
+  assert.equal(sans.subarray(0, 4).toString("ascii"), "wOF2");
+  assert.equal(mono.subarray(0, 4).toString("ascii"), "wOF2");
 });
