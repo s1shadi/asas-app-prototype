@@ -156,3 +156,13 @@ test("starts every D1 repository session from the primary database", async () =>
   assert.match(database, /binding\.withSession\("first-primary"\)/);
   assert.match(database, /drizzle\(consistentDb as never/);
 });
+
+test("bundles Geist through portable local font assets", async () => {
+  const layout = await readFile(new URL("../app/layout.tsx", import.meta.url), "utf8");
+  const validator = await readFile(new URL("../scripts/validate-artifact.sh", import.meta.url), "utf8");
+
+  assert.match(layout, /geist\/font\/sans/);
+  assert.match(layout, /geist\/font\/mono/);
+  assert.doesNotMatch(layout, /next\/font\/google/);
+  assert.match(validator, /internal workspace asset URL/);
+});
