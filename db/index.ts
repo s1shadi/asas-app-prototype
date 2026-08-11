@@ -2,6 +2,10 @@ import { drizzle } from "drizzle-orm/d1";
 import { getServerEnv } from "../server-env";
 import * as schema from "./schema";
 
+type SessionCapableD1 = {
+  withSession?: (constraint: "first-primary") => unknown;
+};
+
 export function getDb() {
   const { DB } = getServerEnv();
   if (!DB) {
@@ -10,5 +14,9 @@ export function getDb() {
     );
   }
 
-  return drizzle(DB as never, { schema });
+  const binding = DB as SessionCapableD1;
+  const consistentDb = typeof binding.withSession === "function"
+    ? binding.withSession("first-primary")
+    : DB;
+  return drizzle(consistentDb as never, { schema });
 }

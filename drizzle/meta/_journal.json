@@ -15,6 +15,27 @@
       "when": 1785672403234,
       "tag": "0001_amazing_jocasta",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1786401424144,
+      "tag": "0002_yummy_aaron_stack",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1786401462576,
+      "tag": "0003_even_frightful_four",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1786401950004,
+      "tag": "0004_legal_sentry",
+      "breakpoints": true
     }
   ]
 }

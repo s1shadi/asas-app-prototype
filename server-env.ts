@@ -17,6 +17,7 @@ export type AvatarBucket = {
 export type AsasServerEnv = {
   DB: unknown;
   BUCKET: AvatarBucket;
+  ASAS_SECURITY_HARNESS_ENABLED?: string;
 };
 
 type GlobalWithAsasEnv = typeof globalThis & {

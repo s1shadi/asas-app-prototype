@@ -1,0 +1,1 @@
+CREATE UNIQUE INDEX `cycles_one_open_per_owner` ON `cycles` (`owner_id`) WHERE "cycles"."status" in ('planned', 'active');

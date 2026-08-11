@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   CYCLE_LENGTH,
   addDays,
@@ -9,13 +9,15 @@ import {
   checkWindowState,
   cycleDayFor,
   dateKeyLocal,
+  getCyclePerformance,
+  getFinalizedCycleDays,
   reconcileMissedChecks,
   resultForScore,
   scoreForCompleted,
 } from "./lib/asas-logic.mjs";
-import { clearState, loadState, saveState } from "./lib/storage";
+import { clearAccountState, clearState, loadState, saveState } from "./lib/storage";
 import { migrateAppState } from "./lib/onboarding-migration.mjs";
-import { ChevronRight, Share2 } from "lucide-react";
+import { Bell, BookOpen, Check, ChevronLeft, ChevronRight, CircleHelp, Flame, Info, Lock, Share2, Shield, UserRound, X } from "lucide-react";
 import { StoryStudio } from "./story-studio";
 
 type FocusKind = "main" | "stability" | "discipline";
@@ -52,6 +54,7 @@ type Cycle = {
   endDay: string;
   timezone: string;
   checkTime: string;
+  status?: "planned" | "active" | "completed";
   frameImpulse: FrameImpulse;
   focuses: Focus[];
 };
@@ -61,6 +64,7 @@ type Draft = {
   focusSteps: number[];
   checkTime: string;
   startChoice: "today" | "tomorrow";
+  cycleIdempotencyKey: string;
   notificationPermission: NotificationPermission | "unsupported";
 };
 
@@ -95,6 +99,7 @@ type AppState = {
 
 const FOCUS_KINDS: FocusKind[] = ["main", "stability", "discipline"];
 
+
 const EMPTY_PROFILE: UserProfile = {
   username: "",
   displayName: "",
@@ -122,6 +127,7 @@ const createInitialState = (): AppState => ({
     focusSteps: [0, 0, 0],
     checkTime: "21:00",
     startChoice: "today",
+    cycleIdempotencyKey: "",
     notificationPermission: "default",
   },
   cycle: null,
@@ -246,6 +252,19 @@ const formatDay = (day: string) =>
   }).format(new Date(`${day}T12:00:00Z`));
 
 const formatDays = (value: number) => `${value} ${value === 1 ? "Tag" : "Tage"}`;
+const formatFullDays = (value: number) =>
+  `${value} ${value === 1 ? "voller Tag" : "volle Tage"}`;
+const formatStreakDays = (value: number) =>
+  `${value} ${value === 1 ? "Tag Streak" : "Tage Streak"}`;
+
+type ChartDayPoint = {
+  dayNumber: number;
+  dayKey: string | null;
+  score: number;
+  completed: number;
+  status: "submitted" | "missed" | "preview";
+  answers: boolean[] | null;
+};
 
 const formatGermanList = (items: string[]) => {
   if (!items.length) return "nichts";
@@ -273,16 +292,154 @@ const smoothChartPath = (points: Array<{ x: number; y: number }>) => {
   }, `M${points[0].x},${points[0].y}`);
 };
 
+/** Soft cubic path with control points clamped to neighboring values (no overshoot). */
+const clampedSmoothPath = (
+  points: Array<{ x: number; y: number }>,
+  yMin: number,
+  yMax: number,
+  tension = 1,
+) => {
+  if (!points.length) return "";
+  if (points.length === 1) return `M${points[0].x},${points[0].y}`;
+  if (points.length === 2) {
+    return `M${points[0].x},${points[0].y} L${points[1].x},${points[1].y}`;
+  }
+
+  const pull = Math.max(0.2, Math.min(1, tension));
+  const clampY = (value: number, left: number, right: number) => {
+    const low = Math.min(left, right);
+    const high = Math.max(left, right);
+    return Math.max(yMin, Math.min(yMax, Math.max(low, Math.min(high, value))));
+  };
+
+  let path = `M${points[0].x},${points[0].y}`;
+  for (let index = 0; index < points.length - 1; index += 1) {
+    const current = points[index];
+    const next = points[index + 1];
+    const previous = points[index - 1] ?? current;
+    const afterNext = points[index + 2] ?? next;
+    const dx = ((next.x - previous.x) / 6) * pull;
+    const dy = ((next.y - previous.y) / 6) * pull;
+    const dx2 = ((afterNext.x - current.x) / 6) * pull;
+    const dy2 = ((afterNext.y - current.y) / 6) * pull;
+    const c1y = clampY(current.y + dy, current.y, next.y);
+    const c2y = clampY(next.y - dy2, current.y, next.y);
+    path += ` C${current.x + dx},${c1y} ${next.x - dx2},${c2y} ${next.x},${next.y}`;
+  }
+  return path;
+};
+
+/**
+ * Flowing premium curve for the home hero:
+ * rounded extrema (no sharp peaks), clamped controls, continuous cubic spans.
+ */
+const premiumSmoothPath = (
+  points: Array<{ x: number; y: number }>,
+  yMin: number,
+  yMax: number,
+) => {
+  if (!points.length) return "";
+  if (points.length === 1) return `M${points[0].x},${points[0].y}`;
+  if (points.length === 2) {
+    const midX = (points[0].x + points[1].x) / 2;
+    return `M${points[0].x},${points[0].y} C${midX},${points[0].y} ${midX},${points[1].y} ${points[1].x},${points[1].y}`;
+  }
+
+  const count = points.length;
+  const tx = Array.from({ length: count }, () => 0);
+  const ty = Array.from({ length: count }, () => 0);
+
+  for (let index = 0; index < count; index += 1) {
+    const previous = points[Math.max(0, index - 1)];
+    const next = points[Math.min(count - 1, index + 1)];
+    tx[index] = (next.x - previous.x) * 0.5;
+    ty[index] = (next.y - previous.y) * 0.5;
+
+    if (index > 0 && index < count - 1) {
+      const y = points[index].y;
+      // Local peak or valley → horizontal tangent for a rounded turn.
+      if (
+        (y <= previous.y && y <= next.y) ||
+        (y >= previous.y && y >= next.y)
+      ) {
+        ty[index] = 0;
+      }
+    }
+  }
+
+  tx[0] = points[1].x - points[0].x;
+  ty[0] = points[1].y - points[0].y;
+  tx[count - 1] = points[count - 1].x - points[count - 2].x;
+  ty[count - 1] = points[count - 1].y - points[count - 2].y;
+
+  const strength = 0.32;
+  const clampCtrl = (value: number, left: number, right: number) => {
+    const low = Math.min(left, right);
+    const high = Math.max(left, right);
+    return Math.max(yMin, Math.min(yMax, Math.max(low, Math.min(high, value))));
+  };
+
+  let path = `M${points[0].x},${points[0].y}`;
+  for (let index = 0; index < count - 1; index += 1) {
+    const current = points[index];
+    const next = points[index + 1];
+    const c1x = current.x + tx[index] * strength;
+    const c1y = clampCtrl(current.y + ty[index] * strength, current.y, next.y);
+    const c2x = next.x - tx[index + 1] * strength;
+    const c2y = clampCtrl(next.y - ty[index + 1] * strength, current.y, next.y);
+    path += ` C${c1x},${c1y} ${c2x},${c2y} ${next.x},${next.y}`;
+  }
+  return path;
+};
+
 const currentMinutes = (date: Date) => date.getHours() * 60 + date.getMinutes();
 
 const createLocalId = () => {
+  if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
   const bytes = new Uint8Array(16);
   if (globalThis.crypto?.getRandomValues) {
     globalThis.crypto.getRandomValues(bytes);
     return [...bytes].map((value) => value.toString(16).padStart(2, "0")).join("");
   }
-  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+  throw new Error("Sichere Zufallswerte sind auf diesem Gerät nicht verfügbar.");
 };
+
+type ServerSnapshot = {
+  profile: UserProfile | null;
+  cycle: Cycle | null;
+  checks: DailyCheck[];
+  mirror: ReturnType<typeof calculateMirror> | null;
+  canStartNewCycle: boolean;
+  serverNow: string;
+};
+
+function applyServerSnapshot(current: AppState, snapshot: ServerSnapshot): AppState {
+  if (!snapshot.cycle) {
+    return {
+      ...current,
+      status: "onboarding",
+      cycle: null,
+      checks: [],
+      profile: snapshot.profile ?? current.profile,
+    };
+  }
+  return {
+    ...current,
+    status: "active",
+    onboardingStep: 6,
+    cycle: snapshot.cycle,
+    checks: snapshot.checks,
+    profile: snapshot.profile ?? current.profile,
+    draft: {
+      ...current.draft,
+      focuses: snapshot.cycle.focuses.map((focus) => ({ ...focus })),
+      focusSteps: [3, 3, 3],
+      checkTime: snapshot.cycle.checkTime,
+      cycleIdempotencyKey: "",
+    },
+    demo: { enabled: false, nowIso: snapshot.serverNow },
+  };
+}
 
 type PrimaryTab = "today" | "cycle" | "progress";
 type AppTab = PrimaryTab | "profile";
@@ -543,10 +700,14 @@ function Onboarding({
   state,
   update,
   onStart,
+  starting,
+  startError,
 }: {
   state: AppState;
   update: (recipe: (current: AppState) => AppState) => void;
-  onStart: () => void;
+  onStart: () => void | Promise<void>;
+  starting: boolean;
+  startError: string;
 }) {
   const step = state.onboardingStep;
   const setStep = (next: number) =>
@@ -719,7 +880,14 @@ function Onboarding({
           <button onClick={requestNotifications}>Erinnerung aktivieren</button>
         )}
       </section>
-      <button className="ob-primary" disabled={!allFocusesReady} onClick={onStart}>Zyklus starten</button>
+      {startError && <p className="profile-error" role="alert">{startError}</p>}
+      <button
+        className="ob-primary"
+        disabled={!allFocusesReady || starting}
+        onClick={() => void onStart()}
+      >
+        {starting ? "Zyklus wird sicher angelegt …" : "Zyklus starten"}
+      </button>
     </OnboardingShell>
   );
 }
@@ -782,13 +950,17 @@ function DailyCheckFlow({
   onDismissHelp,
   onClose,
   onSubmit,
+  submitting,
+  submitError,
 }: {
   focuses: Focus[];
   day: string;
   showHelp: boolean;
   onDismissHelp: () => void;
   onClose: () => void;
-  onSubmit: (answers: boolean[], reflection: string) => void;
+  onSubmit: (answers: boolean[], reflection: string) => void | Promise<void>;
+  submitting: boolean;
+  submitError: string;
 }) {
   const [step, setStep] = useState(0);
   const [answers, setAnswers] = useState<boolean[]>([]);
@@ -883,8 +1055,13 @@ function DailyCheckFlow({
             <p className="commitment-copy">
               Nach dem Speichern bleibt dieser Check unveränderlich.
             </p>
-            <button className="primary-button" onClick={() => onSubmit(answers, reflection.trim())}>
-              Antworten verbindlich speichern
+            {submitError && <p className="profile-error" role="alert">{submitError}</p>}
+            <button
+              className="primary-button"
+              disabled={submitting}
+              onClick={() => void onSubmit(answers, reflection.trim())}
+            >
+              {submitting ? "Wird sicher gespeichert …" : "Antworten verbindlich speichern"}
             </button>
           </div>
         )}
@@ -894,78 +1071,28 @@ function DailyCheckFlow({
 }
 
 
-function TrajectoryChart({
-  checks,
-}: {
-  checks: DailyCheck[];
-}) {
-  const values = checks
-    .filter((check) => check.status === "submitted")
-    .slice(-7)
-    .map((check) => check.score);
-  if (!values.length) return null;
-  const width = 320;
-  const height = 132;
-  const inset = 12;
-  const pointFor = (value: number, index: number) => {
-    const x =
-      values.length === 1
-        ? width / 2
-        : inset + (index / (values.length - 1)) * (width - inset * 2);
-    const y = height - inset - (value / 100) * (height - inset * 2);
-    return { x, y };
-  };
-  const points = values.map(pointFor);
-  const line = smoothChartPath(points);
-  const latest = values.at(-1) ?? 0;
-  const mean = Math.round(values.reduce((sum, value) => sum + value, 0) / values.length);
-
-  return (
-    <section className="trajectory-card" aria-label="Umsetzungsverlauf der letzten sieben Checks">
-      <header>
-        <div>
-          <span>LETZTE CHECKS</span>
-          <strong>Umsetzungsverlauf</strong>
-          <small>{values.length === 1 ? "Erster echter Datenpunkt" : `${values.length} dokumentierte Ergebnisse`}</small>
-        </div>
-        <div className="trajectory-average"><span>Ø</span><b>{mean}%</b></div>
-      </header>
-      <svg className="spike-chart" viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`Letzter Wert ${latest} Prozent`}>
-        {[0, 50, 100].map((value) => {
-          const y = height - inset - (value / 100) * (height - inset * 2);
-          return <line className="trajectory-gridline" x1={inset} x2={width - inset} y1={y} y2={y} key={value} />;
-        })}
-        {values.length > 1 && <path className="trajectory-line spike-line" d={line} />}
-        {points.map((point, index) => (
-          <circle
-            className={index === points.length - 1 ? "trajectory-point latest" : "trajectory-point"}
-            cx={point.x}
-            cy={point.y}
-            r={index === points.length - 1 ? 4.5 : 2.5}
-            key={`${point.x}-${point.y}`}
-          />
-        ))}
-      </svg>
-      <footer>
-        <span>{values.length === 1 ? "NOCH KEIN TREND" : "ÄLTESTER PUNKT"}</span>
-        <span>LETZTER CHECK · {latest}%</span>
-      </footer>
-    </section>
-  );
-}
-
 function dailyNarrative(focuses: Focus[], answers: boolean[]) {
   const held = focuses.filter((_, index) => answers[index]).map((focus) => focus.name);
   const open = focuses.filter((_, index) => !answers[index]).map((focus) => focus.name);
   if (!open.length) {
-    return `Du hast ${formatGermanList(held)} gehalten. Alle drei Linien bleiben unter Spannung.`;
+    return `Du hast ${formatGermanList(held)} gehalten. Alle drei Fokusse wurden umgesetzt.`;
   }
   if (!held.length) {
-    return `Du hast heute keine Linie gehalten. ${formatGermanList(open)} brauchen morgen eine klare Entscheidung.`;
+    return `Du hast heute keinen deiner drei Fokusse umgesetzt. ${formatGermanList(open)} brauchen morgen eine klare Entscheidung.`;
   }
   return `Du hast ${formatGermanList(held)} umgesetzt, aber ${formatGermanList(open)} vernachlässigt.`;
 }
 
+/** Placeholder until persistent cycle/mirror history drives ranks. */
+function unresolvedRankStatus() {
+  return {
+    label: "Noch ohne Rang",
+    next: "Dein Rang entsteht durch abgeschlossene Zyklen und Mirrors.",
+    progress: 0,
+  };
+}
+
+/** Reserved for future cycle-based ranking. Keeps legacy labels for contract tests. */
 function rankForChecks(checks: DailyCheck[]) {
   const submitted = checks.filter((check) => check.status === "submitted");
   if (!submitted.length) return { label: "Noch keine Auswertung", next: "Deine Einstufung beginnt mit dem ersten Check", progress: 0 };
@@ -979,6 +1106,7 @@ function rankForChecks(checks: DailyCheck[]) {
   if (average >= 38) return { label: "Initiate", next: `${Math.ceil(58 - average)} Punkte bis Disciplined`, progress: average / 58 * 100 };
   return { label: "Unranked", next: `${Math.ceil(38 - average)} Punkte bis Initiate`, progress: average / 38 * 100 };
 }
+void rankForChecks;
 
 function AmbientBackdrop() {
   return (
@@ -1052,116 +1180,439 @@ function ContextHelp({
   );
 }
 
-function CyclePerformanceChart({
-  checks,
-  cycleStartDay,
-  cycleDay,
-}: {
-  checks: DailyCheck[];
-  cycleStartDay: string;
-  cycleDay: number;
-}) {
-  const width = 340;
-  const height = 188;
-  const padX = 8;
-  const padTop = 18;
-  const padBottom = 12;
-  const plotW = width - padX * 2;
-  const plotH = height - padTop - padBottom;
-
-  let cumulative = 0;
-  const series: Array<{ dayNumber: number; value: number }> = [];
-  const elapsed = Math.max(1, Math.min(cycleDay, CYCLE_LENGTH));
-  for (let index = 0; index < elapsed; index += 1) {
-    const dayNumber = index + 1;
-    const dayKey = addDays(cycleStartDay, index);
-    const check = checks.find((item) => item.day === dayKey);
-    if (check?.status === "submitted") {
-      cumulative += check.completed;
-      series.push({ dayNumber, value: cumulative });
-    } else if (check?.status === "missed") {
-      series.push({ dayNumber, value: cumulative });
-    }
+const triggerChartHaptic = (pattern: number | number[] = 8) => {
+  if (typeof navigator === "undefined" || typeof navigator.vibrate !== "function") return;
+  try {
+    navigator.vibrate(pattern);
+  } catch {
+    // Ignore unsupported/blocked vibration environments.
   }
+};
 
-  const maxValue = Math.max(elapsed * 3, cumulative, 1);
-  const points = series.map((item, index) => {
+function CyclePerformanceChart({
+  daySeries,
+  focuses,
+  previewScores = null,
+  watermark = null,
+  variant = "default",
+}: {
+  daySeries: ChartDayPoint[];
+  focuses: Focus[];
+  previewScores?: readonly number[] | null;
+  watermark?: number | null;
+  variant?: "default" | "hero";
+}) {
+  const isHero = variant === "hero";
+  const width = 340;
+  const height = isHero ? 198 : 196;
+  const padLeft = isHero ? 2 : 4;
+  const padRight = isHero ? 6 : 4;
+  const padTop = isHero ? 18 : 16;
+  const padBottom = isHero ? 10 : 10;
+  const plotW = width - padLeft - padRight;
+  const plotH = height - padTop - padBottom;
+  const shellRef = useRef<HTMLDivElement>(null);
+  const pathRef = useRef<SVGPathElement>(null);
+  const scrubbingRef = useRef(false);
+  const pathSamplesRef = useRef<Array<{ x: number; y: number }>>([]);
+  const lastHapticIndexRef = useRef<number | null>(null);
+  const lastHapticXRef = useRef<number | null>(null);
+  const gradientId = `asasCyclePerfArea-${useId().replace(/:/g, "")}`;
+  const [scrub, setScrub] = useState<{
+    x: number;
+    y: number;
+    value: number;
+    anchorIndex: number;
+  } | null>(null);
+
+  const series = (() => {
+    if (previewScores && previewScores.length > 0) {
+      return previewScores.map((raw, index) => {
+        const score = Math.max(0, Math.min(100, Math.round(raw)));
+        return {
+          dayNumber: index + 1,
+          dayKey: null as string | null,
+          value: score,
+          gained: 0,
+          status: "preview" as const,
+          answers: null as boolean[] | null,
+          score,
+          completed: 0,
+        };
+      });
+    }
+    return daySeries.map((point) => ({
+      dayNumber: point.dayNumber,
+      dayKey: point.dayKey,
+      value: point.score,
+      gained: point.completed,
+      status: point.status,
+      answers: point.answers,
+      score: point.score,
+      completed: point.completed,
+    }));
+  })();
+
+  const documentedCount = series.length;
+  const maxValue = 100;
+  const yMin = padTop;
+  const yMax = padTop + plotH;
+  const curveTension = isHero ? 0.78 : 0.85;
+  const guideRatios = isHero ? [] : [0.25, 0.5, 0.75];
+  const areaTopOpacity = isHero ? 0.11 : 0.24;
+
+  const plotPoints = series.map((point, index) => {
     const x =
       series.length === 1
-        ? padX + plotW
-        : padX + (index / Math.max(1, series.length - 1)) * plotW;
-    const y = padTop + plotH - (item.value / maxValue) * plotH;
-    return { x, y, ...item };
+        ? padLeft + plotW * 0.78
+        : padLeft + (index / Math.max(1, series.length - 1)) * plotW;
+    const clamped = Math.max(0, Math.min(100, point.value));
+    const y = padTop + plotH - (clamped / maxValue) * plotH;
+    return { ...point, value: clamped, x, y };
   });
 
-  const line = smoothChartPath(points);
-  const latest = points.at(-1);
-  const area = latest
-    ? `${line} L${latest.x},${padTop + plotH} L${points[0]?.x ?? padX},${padTop + plotH} Z`
+  const line = isHero
+    ? premiumSmoothPath(plotPoints, yMin, yMax)
+    : clampedSmoothPath(plotPoints, yMin, yMax, curveTension);
+  const latest = plotPoints.at(-1);
+  const area = latest && plotPoints.length > 1
+    ? `${line} L${latest.x},${padTop + plotH} L${plotPoints[0].x},${padTop + plotH} Z`
     : "";
+
+  useEffect(() => {
+    const rebuildSamples = () => {
+      const path = pathRef.current;
+      if (!path || plotPoints.length < 2) {
+        pathSamplesRef.current = plotPoints.map((point) => ({ x: point.x, y: point.y }));
+        return;
+      }
+      const total = path.getTotalLength();
+      if (!total) {
+        pathSamplesRef.current = plotPoints.map((point) => ({ x: point.x, y: point.y }));
+        return;
+      }
+      const samples: Array<{ x: number; y: number }> = [];
+      const steps = Math.max(120, plotPoints.length * 32);
+      for (let index = 0; index <= steps; index += 1) {
+        const point = path.getPointAtLength((index / steps) * total);
+        const y = Math.max(yMin, Math.min(yMax, point.y));
+        samples.push({ x: point.x, y });
+      }
+      pathSamplesRef.current = samples;
+    };
+    rebuildSamples();
+    const frame = window.requestAnimationFrame(rebuildSamples);
+    return () => window.cancelAnimationFrame(frame);
+  }, [line, documentedCount, yMin, yMax, plotPoints]);
+
+  const resolveScrubFromClientX = (clientX: number) => {
+    const shell = shellRef.current;
+    if (!shell || plotPoints.length < 2) return null;
+    const rect = shell.getBoundingClientRect();
+    const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(1, rect.width)));
+    const svgX = padLeft + ratio * plotW;
+
+    let samples = pathSamplesRef.current;
+    if (!samples.length) {
+      const path = pathRef.current;
+      if (path && path.getTotalLength()) {
+        const total = path.getTotalLength();
+        const rebuilt: Array<{ x: number; y: number }> = [];
+        const steps = 120;
+        for (let index = 0; index <= steps; index += 1) {
+          const point = path.getPointAtLength((index / steps) * total);
+          rebuilt.push({ x: point.x, y: Math.max(yMin, Math.min(yMax, point.y)) });
+        }
+        pathSamplesRef.current = rebuilt;
+        samples = rebuilt;
+      } else {
+        samples = plotPoints.map((point) => ({ x: point.x, y: point.y }));
+      }
+    }
+
+    let nearestSample = samples[0] ?? { x: plotPoints[0].x, y: plotPoints[0].y };
+    let best = Number.POSITIVE_INFINITY;
+    samples.forEach((sample) => {
+      const distance = Math.abs(sample.x - svgX);
+      if (distance < best) {
+        best = distance;
+        nearestSample = sample;
+      }
+    });
+
+    let leftIndex = 0;
+    for (let index = 0; index < plotPoints.length - 1; index += 1) {
+      if (svgX >= plotPoints[index].x) leftIndex = index;
+    }
+    const left = plotPoints[leftIndex];
+    const right = plotPoints[Math.min(plotPoints.length - 1, leftIndex + 1)];
+    const span = Math.max(1e-6, right.x - left.x);
+    const mix = Math.max(0, Math.min(1, (svgX - left.x) / span));
+    const value = Math.max(0, Math.min(100, left.value + (right.value - left.value) * mix));
+    const anchorIndex = mix < 0.5 ? leftIndex : Math.min(plotPoints.length - 1, leftIndex + 1);
+
+    return {
+      x: nearestSample.x,
+      y: nearestSample.y,
+      value,
+      anchorIndex,
+    };
+  };
+
+  const applyHaptics = (next: { x: number; anchorIndex: number }) => {
+    if (lastHapticIndexRef.current !== next.anchorIndex) {
+      lastHapticIndexRef.current = next.anchorIndex;
+      triggerChartHaptic(10);
+      lastHapticXRef.current = next.x;
+      return;
+    }
+    const previousX = lastHapticXRef.current;
+    if (previousX === null || Math.abs(next.x - previousX) >= 10) {
+      lastHapticXRef.current = next.x;
+      triggerChartHaptic(4);
+    }
+  };
+
+  const beginScrub = (clientX: number) => {
+    scrubbingRef.current = true;
+    lastHapticIndexRef.current = null;
+    lastHapticXRef.current = null;
+    const next = resolveScrubFromClientX(clientX);
+    if (!next) return;
+    setScrub(next);
+    triggerChartHaptic([12, 8, 6]);
+    lastHapticIndexRef.current = next.anchorIndex;
+    lastHapticXRef.current = next.x;
+  };
+
+  const moveScrub = (clientX: number) => {
+    if (!scrubbingRef.current) return;
+    const next = resolveScrubFromClientX(clientX);
+    if (!next) return;
+    applyHaptics(next);
+    setScrub(next);
+  };
+
+  const endScrub = () => {
+    scrubbingRef.current = false;
+    lastHapticIndexRef.current = null;
+    lastHapticXRef.current = null;
+    setScrub(null);
+  };
+
+  const anchor = scrub ? plotPoints[scrub.anchorIndex] ?? null : null;
+  const previousAnchor =
+    scrub && scrub.anchorIndex > 0 ? plotPoints[scrub.anchorIndex - 1] ?? null : null;
+  const displayPoint = scrub
+    ? { x: scrub.x, y: scrub.y }
+    : plotPoints.at(-1) ?? null;
+  const scoreDelta =
+    anchor && previousAnchor ? Math.round(anchor.score - previousAnchor.score) : null;
+  const deltaLabel =
+    !anchor
+      ? ""
+      : scoreDelta === null
+        ? "Erster Datenpunkt"
+        : scoreDelta === 0
+          ? "±0 %"
+          : scoreDelta > 0
+            ? `+${scoreDelta} %`
+            : `${scoreDelta} %`;
+
+  const focusLabels: Record<FocusKind, string> = {
+    main: "Hauptfokus",
+    stability: "Stabilitätsfokus",
+    discipline: "Disziplinfokus",
+  };
+
+  const tooltipSide = scrub && scrub.x > width * 0.58 ? "left" : "right";
+  const tooltipVertical = scrub && scrub.y < height * 0.42 ? "below" : "above";
+  const canScrub = plotPoints.length > 1;
+  const watermarkLabel =
+    watermark === null || watermark === undefined ? null : String(Math.round(watermark));
+
+  return (
+    <div
+      className={`cycle-chart-shell${isHero ? " is-hero" : ""}${scrub ? " is-scrubbing" : ""}${watermarkLabel !== null ? " has-watermark" : ""}`}
+      ref={shellRef}
+      onPointerDown={(event) => {
+        if (!canScrub) return;
+        event.preventDefault();
+        event.currentTarget.setPointerCapture(event.pointerId);
+        beginScrub(event.clientX);
+      }}
+      onPointerMove={(event) => moveScrub(event.clientX)}
+      onPointerUp={endScrub}
+      onPointerCancel={endScrub}
+    >
+      {watermarkLabel !== null && (
+        <span className="cycle-chart-watermark" aria-hidden="true">
+          {watermarkLabel}
+        </span>
+      )}
+      <svg
+        className="cycle-progress-chart"
+        viewBox={`0 0 ${width} ${height}`}
+        role="img"
+        aria-label="Tages-Performance. Ziehe horizontal entlang der Linie."
+      >
+        <defs>
+          <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor={`rgba(113,141,255,${areaTopOpacity})`} />
+            <stop offset="100%" stopColor="rgba(113,141,255,0)" />
+          </linearGradient>
+        </defs>
+        {plotPoints.length > 1 && <path className="cycle-progress-area" d={area} fill={`url(#${gradientId})`} />}
+        {guideRatios.map((ratio) => {
+          const y = padTop + plotH * (1 - ratio);
+          return (
+            <line
+              className="cycle-progress-guide"
+              key={ratio}
+              x1={padLeft}
+              x2={width - padRight}
+              y1={y}
+              y2={y}
+            />
+          );
+        })}
+        {plotPoints.length > 1 && <path className="cycle-progress-glow" d={line} />}
+        {plotPoints.length > 1 && (
+          <path className="cycle-progress-line" d={line} ref={pathRef} />
+        )}
+        {scrub && (
+          <line
+            className="cycle-progress-scrub-line"
+            x1={scrub.x}
+            x2={scrub.x}
+            y1={padTop}
+            y2={padTop + plotH}
+          />
+        )}
+        {displayPoint && (
+          <>
+            <circle
+              className="cycle-progress-point-glow"
+              cx={displayPoint.x}
+              cy={displayPoint.y}
+              r={isHero ? 5.5 : 8}
+            />
+            <circle
+              className="cycle-progress-point"
+              cx={displayPoint.x}
+              cy={displayPoint.y}
+              r={isHero ? 3.75 : 4.5}
+            />
+          </>
+        )}
+      </svg>
+      {scrub && anchor && (
+        <aside
+          className={`cycle-chart-tooltip is-${tooltipSide} is-${tooltipVertical}`}
+          style={{
+            left: `${(scrub.x / width) * 100}%`,
+            top: `${(scrub.y / height) * 100}%`,
+          }}
+        >
+          <strong>
+            {`Tag ${String(anchor.dayNumber).padStart(2, "0")} · ${Math.round(scrub.value)} %`}
+          </strong>
+          <em className={scoreDelta !== null && scoreDelta > 0 ? "is-up" : scoreDelta !== null && scoreDelta < 0 ? "is-down" : ""}>
+            {deltaLabel}
+          </em>
+          <p>
+            {anchor.status === "missed"
+              ? "Daily Check verpasst"
+              : anchor.status === "preview"
+                ? "Visuelle Vorschau"
+                : `${anchor.score} % Umsetzung an diesem Tag`}
+          </p>
+          <ul>
+            {anchor.status === "missed" ? (
+              <li>Kein Daily Check abgegeben</li>
+            ) : anchor.status === "preview" ? (
+              <li>Entwicklungsvorschau</li>
+            ) : (
+              focuses.map((focus, index) => (
+                <li key={focus.id}>
+                  <span>{focusLabels[focus.kind]}</span>
+                  <b className={anchor.answers?.[index] ? "is-held" : "is-open"}>
+                    {anchor.answers?.[index] ? "Gehalten" : "Nicht gehalten"}
+                  </b>
+                </li>
+              ))
+            )}
+          </ul>
+        </aside>
+      )}
+    </div>
+  );
+}
+
+function RevolutPerformanceChart({ checks }: { checks: DailyCheck[] }) {
+  const values = [...checks]
+    .sort((a, b) => a.day.localeCompare(b.day))
+    .slice(-14)
+    .map((check) => (check.status === "submitted" ? check.score : 0));
+
+  const width = 420;
+  const height = 170;
+  const insetX = 0;
+  const insetY = 20;
+  const anchors = values.map((value, index) => ({
+    x: values.length === 1
+      ? width
+      : insetX + (index / (values.length - 1)) * (width - insetX * 2),
+    y: height - insetY - (value / 100) * (height - insetY * 2),
+  }));
+  const points = anchors.flatMap((anchor, index) => {
+    if (index === 0) return [anchor];
+    const previous = anchors[index - 1];
+    const dx = anchor.x - previous.x;
+    const dy = anchor.y - previous.y;
+    const microMove = Math.min(3.2, Math.max(1.6, Math.abs(dy) * 0.08)) * (index % 2 ? -1 : 1);
+    return [
+      { x: previous.x + dx * 0.32, y: previous.y + dy * 0.32 + microMove },
+      { x: previous.x + dx * 0.68, y: previous.y + dy * 0.68 - microMove * 0.55 },
+      anchor,
+    ];
+  });
+  const line = points.length > 1 ? smoothChartPath(points) : "";
+  const area = line ? `${line} L${width},${height} L0,${height} Z` : "";
+  const latest = anchors.at(-1) ?? null;
 
   return (
     <svg
-      className="cycle-progress-chart"
+      className="today-performance"
       viewBox={`0 0 ${width} ${height}`}
-      role="img"
-      aria-label="Kumulierte Fokus-Performance im aktuellen Zyklus"
+      preserveAspectRatio="none"
+      aria-hidden="true"
     >
       <defs>
-        <linearGradient id="asasPerfArea" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="rgba(113,141,255,0.24)" />
-          <stop offset="100%" stopColor="rgba(113,141,255,0)" />
+        <linearGradient id="today-performance-fill" x1="0" x2="0" y1="0" y2="1">
+          <stop className="today-chart-fill-start" offset="0" />
+          <stop className="today-chart-fill-end" offset="1" />
         </linearGradient>
       </defs>
-      {[0.25, 0.5, 0.75].map((ratio) => {
-        const y = padTop + plotH * (1 - ratio);
-        return (
-          <line
-            className="cycle-progress-guide"
-            key={ratio}
-            x1={padX}
-            x2={width - padX}
-            y1={y}
-            y2={y}
-          />
-        );
-      })}
-      {points.length > 1 && <path className="cycle-progress-area" d={area} fill="url(#asasPerfArea)" />}
-      {points.length > 0 && <path className="cycle-progress-glow" d={line} />}
-      {points.length > 0 && <path className="cycle-progress-line" d={line} />}
-      {latest && (
-        <>
-          <circle className="cycle-progress-point-glow" cx={latest.x} cy={latest.y} r="8" />
-          <circle className="cycle-progress-point" cx={latest.x} cy={latest.y} r="4.5" />
-        </>
-      )}
+      {[20, 85, 150].map((y) => (
+        <line className="today-chart-grid" x1="0" x2={width} y1={y} y2={y} key={y} />
+      ))}
+      {area && <path className="today-chart-area" d={area} />}
+      {line && <path className="today-chart-line" d={line} pathLength="1" />}
+      {latest && <line className="today-chart-guide" x1={latest.x} x2={latest.x} y1={latest.y} y2={height} />}
+      {latest && <circle className="today-chart-halo" cx={latest.x} cy={latest.y} r="9" />}
+      {latest && <circle className="today-chart-dot" cx={latest.x} cy={latest.y} r="3.5" />}
     </svg>
   );
 }
 
-function MomentumMiniChart({ values }: { values: number[] }) {
-  const width = 132;
-  const height = 44;
-  const pad = 2;
-  const max = Math.max(...values, 1);
-  const points = values.map((value, index) => ({
-    x: pad + (index / Math.max(1, values.length - 1)) * (width - pad * 2),
-    y: pad + (height - pad * 2) - (value / max) * (height - pad * 2),
-  }));
-  const line = smoothChartPath(points);
-  return (
-    <svg className="insight-mini-chart" viewBox={`0 0 ${width} ${height}`} aria-hidden="true">
-      {points.length > 0 && <path className="insight-mini-line" d={line} />}
-    </svg>
-  );
-}
-
-function TodayView({
+function RevolutTodayView({
   state,
   now,
   onOpenCheck,
   onShare,
   onOpenProgress,
+  onStartNewCycle,
   canShare,
   showCycleStartedHelp,
   onDismissCycleStartedHelp,
@@ -1172,235 +1623,252 @@ function TodayView({
   now: Date;
   onOpenCheck: () => void;
   onShare: () => void;
-  onOpenProgress: () => void;
+  onOpenProgress: (day?: string) => void;
+  onStartNewCycle: () => void;
   canShare: boolean;
   showCycleStartedHelp: boolean;
   onDismissCycleStartedHelp: () => void;
   showStoryHelp: boolean;
   onDismissStoryHelp: () => void;
 }) {
-  const focusesRef = useRef<HTMLElement>(null);
-  const swipeRef = useRef<HTMLDivElement>(null);
-  const [swipeIndex, setSwipeIndex] = useState(0);
+  const [openFocus, setOpenFocus] = useState<string | null>(null);
+  const focusSystemRef = useRef<HTMLElement>(null);
   const cycle = state.cycle!;
   const today = dateKeyLocal(now);
-  const rawDay = cycleDayFor(cycle.startDay, today);
-  const liveDay = Math.max(1, Math.min(CYCLE_LENGTH, rawDay));
-  const liveExisting = state.checks.find((check) => check.day === today) ?? null;
+  const day = Math.max(1, Math.min(CYCLE_LENGTH, cycleDayFor(cycle.startDay, today)));
+  const existing = state.checks.find((check) => check.day === today) ?? null;
   const windowState = checkWindowState({
     currentDay: today,
     currentMinutes: currentMinutes(now),
     cycleStartDay: cycle.startDay,
     cycleEndDay: cycle.endDay,
     checkTime: cycle.checkTime,
-    existingCheck: liveExisting,
+    existingCheck: existing,
   });
-
-  // Static visual home preview — display only, does not mutate app state.
-  const previewMode = true;
-  const day = previewMode ? 2 : liveDay;
-  const previewChecks: DailyCheck[] = previewMode
-    ? [0, 1].map((offset) => ({
-        day: addDays(cycle.startDay, offset),
-        status: "submitted" as const,
-        answers: [true, true, true],
-        completed: 3,
-        score: 100,
-        reflection: "",
-        submittedAt: `${addDays(cycle.startDay, offset)}T21:05:00`,
-      }))
-    : [];
-  const checks = previewMode ? previewChecks : state.checks;
-  const existing = previewMode
-    ? previewChecks.find((check) => check.day === addDays(cycle.startDay, 1)) ?? null
-    : liveExisting;
-  const heldToday = existing?.status === "submitted" ? existing.completed : 0;
-  const checkComplete = previewMode ? true : existing?.status === "submitted";
-  const streaks = previewMode
-    ? { checkIn: { current: 2, longest: 2 }, implementation: { current: 2, longest: 2 } }
-    : calculateStreaks(state.checks);
-  const mirror = previewMode
-    ? { ...calculateMirror(previewChecks), strongestFocus: 1, weakestFocus: 0 }
-    : calculateMirror(state.checks);
-  const rank = previewMode
-    ? { label: "Noch ohne Rang", next: "Noch 8 Mirrors bis zum nächsten Rang", progress: 28 }
-    : rankForChecks(state.checks);
-
-  const recordedChecks = checks.filter(
-    (check) => check.status === "submitted" || check.status === "missed",
-  );
-  const focusClosures = recordedChecks.reduce(
-    (sum, check) => sum + (check.status === "submitted" ? check.completed : 0),
-    0,
-  );
-  const possibleClosures = recordedChecks.length * 3;
-  const performanceRate = possibleClosures
-    ? Math.round((focusClosures / possibleClosures) * 100)
-    : null;
-  const fullDays = checks.filter(
-    (check) => check.status === "submitted" && check.completed === 3,
-  ).length;
-
-  const recentChecks = Array.from({ length: 7 }, (_, index) => {
-    const dayKey = addDays(addDays(cycle.startDay, day - 1), index - 6);
-    return checks.find((check) => check.day === dayKey) ?? null;
+  const streaks = calculateStreaks(state.checks);
+  const progress = Math.max(0, Math.min(100, (day / CYCLE_LENGTH) * 100));
+  const finalizedDays = getFinalizedCycleDays({
+    checks: state.checks,
+    cycleStartDay: cycle.startDay,
+    cycleEndDay: cycle.endDay,
+    currentDay: today,
   });
-  const recentSubmitted = recentChecks.filter((check) => check?.status === "submitted");
-  const recentRate = recentSubmitted.length
-    ? Math.round(
-        recentSubmitted.reduce((sum, check) => sum + (check?.score ?? 0), 0) /
-          recentSubmitted.length,
-      )
-    : null;
-  const recentFullDays = recentSubmitted.filter((check) => check?.completed === 3).length;
-  const momentumValues = recentChecks.map((check) =>
-    check?.status === "submitted" ? check.completed : 0,
-  );
+  const performance = getCyclePerformance({ days: finalizedDays });
+  const performanceValue = performance.percent ?? 0;
+  const hasPerformance = performance.percent !== null;
+  const [animatedPerformance, setAnimatedPerformance] = useState(0);
 
-  const checkMinutes = (() => {
-    const [hours, minutes] = cycle.checkTime.split(":").map(Number);
-    return hours * 60 + minutes;
-  })();
-  const minutesNow = currentMinutes(now);
-  const minutesUntilOpen = Math.max(0, checkMinutes - minutesNow);
-  const hoursUntil = String(Math.floor(minutesUntilOpen / 60)).padStart(2, "0");
-  const minsUntil = String(minutesUntilOpen % 60).padStart(2, "0");
+  useEffect(() => {
+    let frame = 0;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      frame = window.requestAnimationFrame(() => setAnimatedPerformance(performanceValue));
+      return () => window.cancelAnimationFrame(frame);
+    }
 
-  const focusLabels: Record<FocusKind, string> = {
-    main: "Hauptfokus",
-    stability: "Stabilitätsfokus",
-    discipline: "Disziplinfokus",
-  };
+    let startedAt: number | null = null;
+    const countUp = (timestamp: number) => {
+      startedAt ??= timestamp;
+      const elapsed = Math.min(1, (timestamp - startedAt) / 720);
+      setAnimatedPerformance(Math.round(performanceValue * (1 - Math.pow(1 - elapsed, 3))));
+      if (elapsed < 1) frame = window.requestAnimationFrame(countUp);
+    };
+    frame = window.requestAnimationFrame(countUp);
+    return () => window.cancelAnimationFrame(frame);
+  }, [performanceValue]);
 
-  const strongest = cycle.focuses[mirror.strongestFocus];
-  const weakest = cycle.focuses[mirror.weakestFocus];
-  const mirrorInsight =
-    strongest && weakest && strongest.id !== weakest.id
-      ? `Dein ${focusLabels[strongest.kind]} bleibt konstant. Beim ${focusLabels[weakest.kind]} entstehen die meisten Abweichungen.`
-      : "Dein Mirror verdichtet die aktuelle Balance deiner drei Fokusse.";
+  let buttonLabel = "Daily Check starten";
+  let buttonDisabled = false;
+  if (windowState === "planned") {
+    buttonLabel = `Start am ${formatDay(cycle.startDay)}`;
+    buttonDisabled = true;
+  } else if (windowState === "locked") {
+    buttonLabel = `Daily Check ab ${cycle.checkTime} Uhr`;
+    buttonDisabled = true;
+  } else if (windowState === "submitted") {
+    buttonLabel = "Tagesauswertung ansehen";
+  } else if (windowState === "missed") {
+    buttonLabel = "Frist abgelaufen";
+    buttonDisabled = true;
+  } else if (windowState === "cycle-ended") {
+    buttonLabel = "Zyklus abgeschlossen";
+    buttonDisabled = true;
+  }
 
-  const milestone =
-    streaks.implementation.current >= 7
-      ? { title: "7 Tage konsequent", action: "Teilen" }
-      : fullDays >= 10
-        ? { title: "10 vollständige Tage", action: "Teilen" }
-        : day >= 15
-          ? { title: "Zyklus zur Hälfte abgeschlossen", action: "Teilen" }
-          : streaks.implementation.longest > 0 &&
-              streaks.implementation.longest === streaks.implementation.current &&
-              streaks.implementation.current >= 2
-            ? { title: "Neue längste Streak", action: "Teilen" }
-            : { title: `${fullDays} vollständige Tage`, action: "Teilen" };
-
-  const insightCards = [
-    {
-      id: "momentum",
-      title: "7-Tage-Momentum",
-      body: (
-        <>
-          <strong>{recentRate === null ? "—" : `${recentRate} %`} Umsetzung</strong>
-          <p>{recentFullDays} volle Tage</p>
-          <p>{streaks.implementation.current} Tage Streak</p>
-          <MomentumMiniChart values={momentumValues.some(Boolean) ? momentumValues : [2, 3, 3, 2, 3, 3, 3]} />
-        </>
-      ),
-    },
-    {
-      id: "mirror",
-      title: "Dein letzter Mirror",
-      body: (
-        <>
-          <p>{mirrorInsight}</p>
-          <button type="button" className="today-text-link" onClick={onOpenProgress}>
-            Mirror öffnen <ChevronRight size={16} strokeWidth={1.75} />
-          </button>
-        </>
-      ),
-    },
-    {
-      id: "rank",
-      title: "Dein Rangfortschritt",
-      body: (
-        <>
-          <strong>{rank.label}</strong>
-          <p>{rank.next}</p>
-          <div className="insight-progress" aria-hidden="true">
-            <i style={{ width: `${Math.max(4, Math.min(100, rank.progress))}%` }} />
-          </div>
-        </>
-      ),
-    },
-    {
-      id: "milestone",
-      title: "Meilenstein",
-      body: (
-        <>
-          <strong>{milestone.title}</strong>
-          <button type="button" className="today-text-link" onClick={onShare} disabled={!canShare && !previewMode}>
-            Teilen <ChevronRight size={16} strokeWidth={1.75} />
-          </button>
-        </>
-      ),
-    },
-  ];
-
-  const handleSwipeScroll = () => {
-    const node = swipeRef.current;
-    if (!node) return;
-    const card = node.querySelector(".insight-card");
-    const width = card instanceof HTMLElement ? card.offsetWidth + 12 : 280;
-    setSwipeIndex(Math.round(node.scrollLeft / width));
-  };
+  const latestMissed = [...state.checks]
+    .reverse()
+    .find((check) => check.status === "missed");
+  const rank = unresolvedRankStatus();
 
   return (
-    <div className="view-stack today-view">
+    <div className="view-stack today-view today-view-revolut">
       {showCycleStartedHelp && (
         <ContextHelp
-          eyebrow="Erster Tag"
+          eyebrow="ERSTER TAG"
           title="Dein Zyklus läuft."
-          copy={`Heute zählt nur, deine drei Fokusse umzusetzen. Dein Daily Check öffnet um ${cycle.checkTime} Uhr.`}
+          copy={`Heute zählen deine drei Fokusse. Dein Daily Check öffnet um ${cycle.checkTime} Uhr.`}
           action="Meine Fokusse ansehen"
           onAction={() => {
+            setOpenFocus(cycle.focuses[0]?.id ?? null);
             onDismissCycleStartedHelp();
             window.requestAnimationFrame(() =>
-              focusesRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }),
+              focusSystemRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }),
             );
           }}
           onDismiss={onDismissCycleStartedHelp}
         />
       )}
 
-      <section className="today-surface today-performance-card" aria-label="Zyklus-Performance">
-        <header className="today-performance-header">
-          <div>
-            <h2>Zyklus-Performance</h2>
-            <p>
-              Zyklus 01 · Tag {String(day).padStart(2, "0")} / 30
-            </p>
-          </div>
-          <strong className="today-performance-rate">
-            {performanceRate === null ? "—" : `${performanceRate} %`}
-          </strong>
+      <section className="today-hero" aria-label="Aktuelle Zyklus-Performance">
+        <RevolutPerformanceChart checks={state.checks} />
+        <header className="today-hero-header">
+          <span><i /> ZYKLUS 01</span>
+          <time aria-label={`Zyklustag ${day} von 30`}>
+            <span>ZYKLUSTAG</span>
+            <b>{String(day).padStart(2, "0")}</b>
+            <small>/ 30</small>
+          </time>
         </header>
-        <p className="today-performance-summary">
-          {possibleClosures === 0
-            ? "Noch keine Auswertung"
-            : `${focusClosures} von ${possibleClosures} möglichen Fokus-Abschlüssen`}
-        </p>
-        <CyclePerformanceChart
-          checks={checks}
-          cycleStartDay={cycle.startDay}
-          cycleDay={day}
-        />
-        <div className="today-performance-meta">
-          <span>{fullDays} volle Tage</span>
-          <span>{streaks.implementation.current} Tage Streak</span>
+        {hasPerformance ? (
+          <div className="today-performance-value">
+            <span>PERFORMANCE</span>
+            <div><strong>{animatedPerformance}</strong><em>%</em></div>
+            <p><i /> HEUTE · {existing?.status === "submitted" ? resultForScore(existing.score) : "Linie halten"}</p>
+          </div>
+        ) : (
+          <div className="today-performance-value today-performance-empty">
+            <span>PERFORMANCE</span>
+            <strong>Noch keine Auswertung</strong>
+            <p>Dein erster Datenpunkt entsteht mit dem Daily Check.</p>
+          </div>
+        )}
+        <div className="today-metrics">
+          <article>
+            <i className="metric-flame" aria-hidden="true"><Flame /></i>
+            <span>STREAK</span>
+            <strong>{streaks.checkIn.current}</strong>
+            <small>TAGE</small>
+          </article>
+          <article>
+            <i className="metric-check" aria-hidden="true"><Check /></i>
+            <span>CHECKS</span>
+            <strong>{existing?.status === "submitted" ? `${existing.completed}/3` : "—/3"}</strong>
+            <small>HEUTE</small>
+          </article>
+          <article>
+            <i className="metric-progress" aria-hidden="true"><AppIcon name="progress" /></i>
+            <span>FORTSCHRITT</span>
+            <strong>{Math.round(progress)}<b>%</b></strong>
+            <small>ZUM ZIEL</small>
+          </article>
         </div>
       </section>
 
-      {canShare && showStoryHelp && (
+      <section className={`check-action-card state-${windowState}`}>
+        <div>
+          <p>DAILY CHECK</p>
+          <span>Öffnet {cycle.checkTime} Uhr · Abgabe bis 00:00 Uhr</span>
+        </div>
+        <button
+          className="primary-button"
+          disabled={buttonDisabled}
+          onClick={windowState === "submitted" ? () => onOpenProgress(today) : onOpenCheck}
+        >
+          {buttonLabel}
+        </button>
+      </section>
+
+      {cycle.status === "completed" && (
+        <section className="check-action-card new-cycle-card">
+          <div>
+            <p>NÄCHSTER ZYKLUS</p>
+            <span>Dein Mirror bleibt gespeichert. Definiere jetzt drei neue Fokusse.</span>
+          </div>
+          <button className="primary-button" type="button" onClick={onStartNewCycle}>
+            Neuen Zyklus vorbereiten
+          </button>
+        </section>
+      )}
+
+      <section className="today-focus-system" ref={focusSystemRef}>
+        <header className="section-heading">
+          <p>DEINE DREI FOKUSSE</p>
+          <span>Heute</span>
+        </header>
+        <div className="focus-system-list">
+          {cycle.focuses.map((focus, index) => {
+            const result = existing?.status === "submitted" ? existing.answers[index] : null;
+            return (
+              <button
+                className={`focus-system-row ${focus.kind} ${openFocus === focus.id ? "expanded" : ""} ${result === true ? "held" : result === false ? "open" : "pending"}`}
+                key={focus.id}
+                aria-expanded={openFocus === focus.id}
+                onClick={() => setOpenFocus((current) => current === focus.id ? null : focus.id)}
+              >
+                <div className="focus-system-index">0{index + 1}</div>
+                <div>
+                  <span>{FOCUS_DEFINITIONS[focus.kind].shortTitle}</span>
+                  <h2>{focus.name}</h2>
+                  <p>{focus.dailyCriterion}</p>
+                  {openFocus === focus.id && (
+                    <div className="focus-quick-detail">
+                      <span><b>START</b>{focus.startPoint}</span>
+                      <span><b>TAG 30</b>{focus.goal}</span>
+                    </div>
+                  )}
+                </div>
+                <i aria-hidden="true">{result === true ? "✓" : result === false ? "—" : openFocus === focus.id ? "−" : "+"}</i>
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
+      {existing?.status === "submitted" && (
+        <section className="today-result-card">
+          <div>
+            <span>HEUTIGES ERGEBNIS</span>
+            <strong>{resultForScore(existing.score)}</strong>
+            <p>{dailyNarrative(cycle.focuses, existing.answers)}</p>
+            {existing.reflection && <blockquote>„{existing.reflection}“</blockquote>}
+          </div>
+          <button onClick={() => onOpenProgress(today)}>Tagesauswertung öffnen</button>
+        </section>
+      )}
+
+      {latestMissed?.day === addDays(today, -1) && (
+        <div className="missed-notice">
+          <span>Gestern nicht abgegeben</span>
+          <p>Der Tag wurde mit 0 Punkten gewertet. Heute beginnt eine neue Linie.</p>
+        </div>
+      )}
+
+      <section className="status-rail" aria-label="Mirror und Rang">
+        <button type="button" onClick={() => onOpenProgress()}>
+          <span>MIRROR</span>
+          <strong>{today > cycle.endDay ? "Freigeschaltet" : `Tag ${day}/30`}</strong>
+          <i aria-hidden="true">›</i>
+        </button>
+        <article>
+          <span>RANG</span>
+          <strong>{rank.label}</strong>
+          <i aria-hidden="true">—</i>
+        </article>
+      </section>
+
+      <section className="cockpit-actions" aria-label="Schnellaktionen">
+        <button disabled={!canShare} onClick={onShare}>
+          <span className="cockpit-action-icon" aria-hidden="true"><Share2 /></span>
+          <span>
+            <strong>Share Studio</strong>
+            <small>{canShare ? "Premium Overlay erstellen" : "Nach deinem ersten Check"}</small>
+          </span>
+          <i aria-hidden="true">›</i>
+        </button>
+      </section>
+
+      {canShare && showStoryHelp && !showCycleStartedHelp && (
         <ContextHelp
-          eyebrow="Share Studio"
+          eyebrow="SHARE STUDIO"
           title="Dein erstes Ergebnis ist bereit."
           copy="Erstelle daraus ein transparentes Premium-Overlay für deine Story."
           action="Share Studio öffnen"
@@ -1411,101 +1879,10 @@ function TodayView({
           onDismiss={onDismissStoryHelp}
         />
       )}
-
-      <section className="today-surface today-check-card" aria-label="Daily Check">
-        {checkComplete && existing ? (
-          <>
-            <span>Daily Check</span>
-            <strong>Heute abgeschlossen</strong>
-            <p>{heldToday} von 3 Fokussen gehalten</p>
-            <button type="button" className="today-check-button" onClick={onOpenProgress}>
-              Mirror ansehen
-            </button>
-            {canShare && (
-              <button type="button" className="today-text-link" onClick={onShare}>
-                Auswertung teilen
-              </button>
-            )}
-          </>
-        ) : windowState === "open" ? (
-          <>
-            <span>Daily Check</span>
-            <strong>Dein Daily Check ist offen</strong>
-            <p>Bewerte jetzt deine drei Fokusse.</p>
-            <button type="button" className="today-check-button" onClick={onOpenCheck}>
-              Check starten
-            </button>
-          </>
-        ) : (
-          <>
-            <span>Daily Check</span>
-            <strong>
-              {windowState === "planned"
-                ? `Start am ${formatDay(cycle.startDay)}`
-                : windowState === "missed"
-                  ? "Frist abgelaufen"
-                  : windowState === "cycle-ended"
-                    ? "Zyklus abgeschlossen"
-                    : `Öffnet heute um ${cycle.checkTime} Uhr`}
-            </strong>
-            {windowState === "locked" && (
-              <p>Noch {hoursUntil}:{minsUntil} Stunden</p>
-            )}
-            {windowState !== "locked" && windowState !== "planned" && (
-              <p>Dein nächster Datenpunkt entsteht im Daily Check.</p>
-            )}
-          </>
-        )}
-      </section>
-
-      <section
-        className="today-surface today-focuses-card"
-        ref={focusesRef}
-        aria-label="Deine drei Fokusse"
-      >
-        <header>
-          <h2>Deine drei Fokusse</h2>
-          <span>Heute</span>
-        </header>
-        <ul>
-          {cycle.focuses.map((focus, index) => {
-            const held = existing?.status === "submitted" ? existing.answers[index] : null;
-            const status =
-              held === true ? "held" : held === false ? "missed" : "open";
-            return (
-              <li className={`is-${status}`} key={focus.id}>
-                <div>
-                  <span>{focusLabels[focus.kind]}</span>
-                  <strong>{focus.name}</strong>
-                </div>
-                <em>
-                  <i />
-                  {status === "held" ? "Gehalten" : status === "missed" ? "Nicht gehalten" : "Offen"}
-                </em>
-              </li>
-            );
-          })}
-        </ul>
-      </section>
-
-      <section className="today-insights" aria-label="Weitere Einblicke">
-        <div className="insight-rail" ref={swipeRef} onScroll={handleSwipeScroll}>
-          {insightCards.map((card) => (
-            <article className="today-surface insight-card" key={card.id}>
-              <h3>{card.title}</h3>
-              <div className="insight-card-body">{card.body}</div>
-            </article>
-          ))}
-        </div>
-        <div className="insight-dots" aria-hidden="true">
-          {insightCards.map((card, index) => (
-            <i className={index === swipeIndex ? "is-active" : ""} key={card.id} />
-          ))}
-        </div>
-      </section>
     </div>
   );
 }
+
 
 function CycleView({ cycle, checks, now }: { cycle: Cycle; checks: DailyCheck[]; now: Date }) {
   const day = Math.max(1, Math.min(CYCLE_LENGTH, cycleDayFor(cycle.startDay, dateKeyLocal(now))));
@@ -1574,6 +1951,7 @@ function ProgressView({
   onDismissProgressHelp,
   showMirrorHelp,
   onDismissMirrorHelp,
+  initialSelectedDay = null,
 }: {
   state: AppState;
   now: Date;
@@ -1581,15 +1959,22 @@ function ProgressView({
   onDismissProgressHelp: () => void;
   showMirrorHelp: boolean;
   onDismissMirrorHelp: () => void;
+  initialSelectedDay?: string | null;
 }) {
-  const [selectedDay, setSelectedDay] = useState<string | null>(null);
+  const [selectedDay, setSelectedDay] = useState<string | null>(initialSelectedDay);
+  const [syncedInitialDay, setSyncedInitialDay] = useState(initialSelectedDay);
+  if (initialSelectedDay !== syncedInitialDay) {
+    setSyncedInitialDay(initialSelectedDay);
+    if (initialSelectedDay) setSelectedDay(initialSelectedDay);
+  }
   const cycle = state.cycle!;
   const mirror = calculateMirror(state.checks);
   const checksByDay = new Map(state.checks.map((check) => [check.day, check]));
   const mirrorUnlocked = dateKeyLocal(now) > cycle.endDay;
   const strongestFocus = cycle.focuses[mirror.strongestFocus];
   const weakestFocus = cycle.focuses[mirror.weakestFocus];
-  const rank = rankForChecks(state.checks);
+  const rank = unresolvedRankStatus();
+
   const selectedCheck = selectedDay ? checksByDay.get(selectedDay) : null;
   const selectedDayNumber = selectedDay
     ? Math.max(1, cycleDayFor(cycle.startDay, selectedDay))
@@ -1603,6 +1988,29 @@ function ProgressView({
     .filter((check) => check.reflection)
     .slice(-3)
     .reverse();
+  const todayKey = dateKeyLocal(now);
+  const finalizedDays = getFinalizedCycleDays({
+    checks: state.checks,
+    cycleStartDay: cycle.startDay,
+    cycleEndDay: cycle.endDay,
+    currentDay: todayKey,
+  });
+  const cyclePerformance = getCyclePerformance({ days: finalizedDays });
+  const performanceValue = cyclePerformance.percent;
+  const performanceSummary = cyclePerformance.dayCount === 0
+    ? "Noch keine Auswertung"
+    : `${cyclePerformance.completedFocuses} von ${cyclePerformance.possibleFocuses} möglichen ${
+        cyclePerformance.possibleFocuses === 1 ? "Fokus" : "Fokussen"
+      } umgesetzt`;
+  const progressChartSeries: ChartDayPoint[] = cyclePerformance.days.map((entry) => ({
+    dayNumber: cycleDayFor(cycle.startDay, entry.day),
+    dayKey: entry.day,
+    score: entry.score,
+    completed: entry.completed,
+    status: entry.status as "submitted" | "missed",
+    answers: entry.answers,
+  }));
+  const fullDays = submittedChecks.filter((check) => check.completed === 3).length;
 
   return (
     <div className="view-stack progress-view">
@@ -1623,11 +2031,30 @@ function ProgressView({
             <ContextHelp
               eyebrow="FORTSCHRITT"
               title="Ab jetzt wird dein Muster sichtbar."
-              copy="Die Linie, das 30-Tage-Raster und deine Einstufung entstehen ausschließlich aus echten Daily Checks."
+              copy="Die Performancekurve, das 30-Tage-Raster und deine Einstufung entstehen ausschließlich aus echten Daily Checks."
               onDismiss={onDismissProgressHelp}
             />
           )}
-          <TrajectoryChart checks={state.checks} />
+          <section className="trajectory-card" aria-label="Zyklus-Umsetzung">
+            <header>
+              <div>
+                <span>Zyklus 01 · Tag {String(currentCycleDay).padStart(2, "0")} / 30</span>
+                <strong>Zyklus-Umsetzung</strong>
+                <small>{performanceSummary}</small>
+              </div>
+              <b>{performanceValue === null ? "—" : `${performanceValue} %`}</b>
+            </header>
+            {progressChartSeries.length > 0 && (
+              <CyclePerformanceChart
+                daySeries={progressChartSeries}
+                focuses={cycle.focuses}
+              />
+            )}
+            <footer>
+              <span>{formatFullDays(fullDays)}</span>
+              <span>{formatStreakDays(streaks.implementation.current)}</span>
+            </footer>
+          </section>
           <section className="metric-grid">
             <article>
               <span>Check-Streak</span>
@@ -1683,9 +2110,9 @@ function ProgressView({
               <>
                 <p className="day-summary-narrative">
                   {selectedCheck.completed === 3
-                    ? `Du hast ${formatGermanList(cycle.focuses.map((focus) => focus.name))} konsequent umgesetzt und keine Linie vernachlässigt.`
+                    ? `Du hast ${formatGermanList(cycle.focuses.map((focus) => focus.name))} konsequent umgesetzt und keinen Fokus vernachlässigt.`
                     : selectedCheck.completed === 0
-                      ? `Du hast an diesem Tag keine deiner drei Linien gehalten. ${formatGermanList(cycle.focuses.map((focus) => focus.name))} blieben offen.`
+                      ? `Du hast an diesem Tag keinen deiner drei Fokusse umgesetzt. ${formatGermanList(cycle.focuses.map((focus) => focus.name))} blieben offen.`
                       : `Du hast ${formatGermanList(cycle.focuses.filter((_, index) => selectedCheck.answers[index]).map((focus) => focus.name))} umgesetzt, aber ${formatGermanList(cycle.focuses.filter((_, index) => !selectedCheck.answers[index]).map((focus) => focus.name))} vernachlässigt.`}
                 </p>
                 <div className="day-summary-lines">
@@ -1713,9 +2140,8 @@ function ProgressView({
             <span>RANG</span>
             <strong>{rank.label}</strong>
           </div>
-          <i>{rank.label === "Noch ohne Rang" || rank.label === "Unranked" ? "—" : "↑"}</i>
+          <i>—</i>
           <p>{rank.next}</p>
-          <div className="rank-progress"><i style={{ width: `${Math.min(100, rank.progress)}%` }} /></div>
         </section>
       )}
       {mirrorIsNear && showMirrorHelp && (
@@ -1724,7 +2150,7 @@ function ProgressView({
           title={currentCycleDay >= CYCLE_LENGTH
             ? "Nach deinem letzten Daily Check wird der Mirror freigeschaltet."
             : `Noch ${formatDays(CYCLE_LENGTH - currentCycleDay)} bis zu deinem vollständigen Muster.`}
-          copy="Der Mirror verdichtet deine stärkste Linie, deinen größten Hebel und deine echte Konstanz."
+          copy="Der Mirror verdichtet deinen stärksten Fokus, deinen größten Hebel und deine echte Konstanz."
           onDismiss={onDismissMirrorHelp}
         />
       )}
@@ -1759,14 +2185,14 @@ function ProgressView({
           </div>
           <div className="mirror-findings">
             <article>
-              <span>STÄRKSTE LINIE</span>
+              <span>STÄRKSTER FOKUS</span>
               <strong>{strongestFocus?.name}</strong>
               <p>Hier war deine Umsetzung über den gesamten Zyklus am stabilsten.</p>
             </article>
             <article>
               <span>GRÖSSTER HEBEL</span>
               <strong>{weakestFocus?.name}</strong>
-              <p>Diese Linie braucht im nächsten Zyklus ein klareres Kriterium oder mehr Raum.</p>
+              <p>Dieser Fokus braucht im nächsten Zyklus ein klareres Kriterium oder mehr Raum.</p>
             </article>
           </div>
           <div className="mirror-streaks">
@@ -1788,14 +2214,14 @@ function ProgressView({
           <div className="mirror-next-move">
             <span>NÄCHSTER ZYKLUS</span>
             <strong>Schärfe „{weakestFocus?.name}“.</strong>
-            <p>Formuliere dafür ein kleineres, eindeutig prüfbares Tageskriterium und halte die beiden stabileren Linien unverändert.</p>
+            <p>Formuliere dafür ein kleineres, eindeutig prüfbares Tageskriterium und halte die beiden stabileren Fokusse unverändert.</p>
           </div>
         </section>
       ) : (
         <section className="mirror-locked">
           <div><span>MIRROR</span><strong>Tag {currentCycleDay} / 30</strong></div>
           <h2>Noch nicht freigeschaltet.</h2>
-          <p>Dein vollständiger Mirror erscheint nach Abschluss von Tag 30.</p>
+          <p>Der Mirror wird nach Tag 30 freigeschaltet.</p>
           <i aria-hidden="true"><b style={{ width: `${currentCycleDay / CYCLE_LENGTH * 100}%` }} /></i>
         </section>
       )}
@@ -1806,23 +2232,45 @@ function ProgressView({
 function ProfileView({
   state,
   update,
+  onClose,
   onReset,
   onRestartHelp,
 }: {
   state: AppState;
   update: (recipe: (current: AppState) => AppState) => void;
+  onClose: () => void;
   onReset: () => void;
   onRestartHelp: () => void;
 }) {
+  type ProfilePage =
+    | "hub"
+    | "edit"
+    | "check"
+    | "account"
+    | "privacy"
+    | "how"
+    | "help"
+    | "about"
+    | "rank";
+
   const cycle = state.cycle!;
   const profile = state.profile ?? EMPTY_PROFILE;
+  const rank = unresolvedRankStatus();
+  const [page, setPage] = useState<ProfilePage>("hub");
   const [draft, setDraft] = useState<UserProfile>(profile);
   const [profileStatus, setProfileStatus] = useState<"idle" | "loading" | "saving" | "saved">("loading");
   const [profileError, setProfileError] = useState("");
   const [avatarPreview, setAvatarPreview] = useState("");
+  const [checkTimeStatus, setCheckTimeStatus] = useState<"idle" | "saving" | "saved">("idle");
+  const [checkTimeError, setCheckTimeError] = useState("");
+  const [accountAction, setAccountAction] = useState<"idle" | "exporting" | "deleting">("idle");
+  const [accountError, setAccountError] = useState("");
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteConfirmation, setDeleteConfirmation] = useState("");
   const [notificationStatus, setNotificationStatus] = useState<NotificationPermission | "unsupported">(
     () => typeof window !== "undefined" && "Notification" in window ? Notification.permission : "unsupported",
   );
+  const showPrototypeTools = process.env.NODE_ENV === "development";
 
   useEffect(() => {
     let cancelled = false;
@@ -1879,7 +2327,7 @@ function ProfileView({
 
   const uploadAvatar = async (file?: File) => {
     if (!file) return;
-    if (!profile.usernameLocked) {
+    if (!profile.username) {
       setProfileError("Reserviere zuerst deinen Username und speichere das Profil.");
       return;
     }
@@ -1891,8 +2339,17 @@ function ProfileView({
       const formData = new FormData();
       formData.set("avatar", file);
       const response = await fetch("/api/profile/avatar", { method: "POST", body: formData });
-      const data = (await response.json()) as { avatarUrl?: string; error?: string };
-      if (!response.ok || !data.avatarUrl) throw new Error(data.error || "Profilbild konnte nicht gespeichert werden.");
+      const data = (response.headers.get("content-type")?.includes("application/json")
+        ? await response.json()
+        : {}) as { avatarUrl?: string; error?: string };
+      if (!response.ok || !data.avatarUrl) {
+        throw new Error(
+          data.error
+            || (response.status === 413
+              ? "Das Profilbild darf maximal 5 MB groß sein."
+              : "Profilbild konnte nicht gespeichert werden."),
+        );
+      }
       update((current) => ({
         ...current,
         profile: { ...(current.profile ?? EMPTY_PROFILE), avatarUrl: data.avatarUrl! },
@@ -1923,213 +2380,506 @@ function ProfileView({
       ...current,
       demo: { enabled: true, nowIso: iso },
     }));
-  const updateCheckTime = (checkTime: string) => {
+  const updateCheckTime = async (checkTime: string) => {
     if (checkTime < "20:00" || checkTime > "23:00") return;
-    update((current) => current.cycle ? ({
-      ...current,
-      cycle: { ...current.cycle, checkTime },
-      draft: { ...current.draft, checkTime },
-    }) : current);
+    setCheckTimeStatus("saving");
+    setCheckTimeError("");
+    try {
+      const response = await fetch("/api/cycles", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ cycleId: cycle.id, checkTime }),
+      });
+      const data = (await response.json().catch(() => ({}))) as {
+        state?: ServerSnapshot;
+        error?: string;
+      };
+      if (!response.ok || !data.state) {
+        throw new Error(data.error || "Check-Zeit konnte nicht gespeichert werden.");
+      }
+      update((current) => applyServerSnapshot(current, data.state!));
+      setCheckTimeStatus("saved");
+    } catch (error) {
+      setCheckTimeError(error instanceof Error ? error.message : "Check-Zeit konnte nicht gespeichert werden.");
+      setCheckTimeStatus("idle");
+    }
+  };
+  const exportAccount = async () => {
+    if (accountAction !== "idle") return;
+    setAccountAction("exporting");
+    setAccountError("");
+    try {
+      const response = await fetch("/api/account", { cache: "no-store" });
+      if (!response.ok) {
+        const data = (await response.json().catch(() => ({}))) as { error?: string };
+        throw new Error(data.error || "Deine Daten konnten nicht exportiert werden.");
+      }
+      const downloadUrl = URL.createObjectURL(await response.blob());
+      const link = document.createElement("a");
+      link.href = downloadUrl;
+      link.download = "asas-account-export.json";
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(downloadUrl);
+    } catch (error) {
+      setAccountError(error instanceof Error ? error.message : "Deine Daten konnten nicht exportiert werden.");
+    } finally {
+      setAccountAction("idle");
+    }
+  };
+  const deleteAccount = async () => {
+    if (accountAction !== "idle" || deleteConfirmation !== "ASAS ACCOUNT LÖSCHEN") return;
+    setAccountAction("deleting");
+    setAccountError("");
+    try {
+      const response = await fetch("/api/account", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ confirmation: deleteConfirmation }),
+      });
+      const data = (await response.json().catch(() => ({}))) as { deleted?: boolean; error?: string };
+      if (!response.ok || !data.deleted) {
+        throw new Error(data.error || "Dein ASAS-Account konnte nicht gelöscht werden.");
+      }
+      await clearAccountState();
+      window.location.assign("/");
+    } catch (error) {
+      setAccountError(error instanceof Error ? error.message : "Dein ASAS-Account konnte nicht gelöscht werden.");
+      setAccountAction("idle");
+    }
   };
   const demoDay = state.demo.enabled ? dateKeyLocal(new Date(state.demo.nowIso)) : cycle.startDay;
+  const displayName = profile.displayName || draft.displayName || "Profil einrichten";
+  const usernameLabel = profile.username || draft.username
+    ? `@${profile.username || draft.username}`
+    : "Noch ohne Username";
+  const avatarSrc = avatarPreview || profile.avatarUrl;
+
+  const menuItems: Array<{
+    id: Exclude<ProfilePage, "hub" | "rank">;
+    label: string;
+    icon: typeof UserRound;
+  }> = [
+    { id: "edit", label: "Profil bearbeiten", icon: UserRound },
+    { id: "check", label: "Daily Check & Erinnerung", icon: Bell },
+    { id: "account", label: "Account", icon: Lock },
+    { id: "privacy", label: "Daten & Privatsphäre", icon: Shield },
+    { id: "how", label: "So funktioniert ASAS", icon: BookOpen },
+    { id: "help", label: "Hilfe", icon: CircleHelp },
+    { id: "about", label: "Über ASAS", icon: Info },
+  ];
+
+  const pageTitles: Record<Exclude<ProfilePage, "hub">, string> = {
+    edit: "Profil bearbeiten",
+    check: "Daily Check & Erinnerung",
+    account: "Account",
+    privacy: "Daten & Privatsphäre",
+    how: "So funktioniert ASAS",
+    help: "Hilfe",
+    about: "Über ASAS",
+    rank: "Dein Rang",
+  };
+
+  if (page !== "hub") {
+    return (
+      <div className="profile-hub profile-subpage">
+        <header className="profile-subpage-header">
+          <button
+            type="button"
+            className="profile-icon-button"
+            aria-label="Zurück"
+            onClick={() => setPage("hub")}
+          >
+            <ChevronLeft size={22} strokeWidth={1.75} />
+          </button>
+          <h1>{pageTitles[page]}</h1>
+          <span className="profile-header-spacer" aria-hidden="true" />
+        </header>
+
+        {page === "edit" && (
+          <section className="profile-editor">
+            <div className="profile-edit-avatar">
+              <div className="profile-avatar large">
+                {avatarSrc ? (
+                  // Authenticated, device-local preview or same-origin profile image.
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={avatarSrc} alt="Dein ASAS Profilbild" />
+                ) : (
+                  <span>{(displayName || "A").slice(0, 1).toUpperCase()}</span>
+                )}
+                <label className="profile-avatar-action" aria-label="Profilbild ändern">
+                  <span className="profile-avatar-action-surface" aria-hidden="true">+</span>
+                  <input
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    onChange={(event) => {
+                      const file = event.currentTarget.files?.[0];
+                      event.currentTarget.value = "";
+                      void uploadAvatar(file);
+                    }}
+                  />
+                </label>
+              </div>
+            </div>
+            <label>
+              <span>Anzeigename</span>
+              <input
+                value={draft.displayName}
+                maxLength={40}
+                placeholder="Dein Name"
+                onChange={(event) => setDraft((current) => ({ ...current, displayName: event.target.value }))}
+              />
+            </label>
+            <label>
+              <span>Username</span>
+              <div className="username-input">
+                <i>@</i>
+                <input
+                  value={draft.username}
+                  disabled={profile.usernameLocked}
+                  maxLength={20}
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  placeholder="deinname"
+                  onChange={(event) =>
+                    setDraft((current) => ({
+                      ...current,
+                      username: event.target.value.toLowerCase().replace(/[^a-z0-9._]/g, ""),
+                    }))
+                  }
+                />
+                {profile.usernameLocked && <b>Reserviert</b>}
+              </div>
+              <small>
+                {profile.usernameLocked
+                  ? `Nächste Änderung ab ${profile.usernameChangeAvailableAt ? new Date(profile.usernameChangeAvailableAt).toLocaleDateString("de-DE") : "in 28 Tagen"}.`
+                  : profile.username
+                    ? "Du kannst deinen Username jetzt ändern. Danach wieder in 28 Tagen."
+                    : "3–20 Zeichen. Anschließend alle 28 Tage änderbar."}
+              </small>
+            </label>
+            <label>
+              <span>Kurzbeschreibung</span>
+              <textarea
+                value={draft.bio}
+                maxLength={120}
+                rows={3}
+                placeholder="Woran arbeitest du gerade?"
+                onChange={(event) => setDraft((current) => ({ ...current, bio: event.target.value }))}
+              />
+              <small>{draft.bio.length}/120</small>
+            </label>
+            {profileError && <p className="profile-error" role="alert">{profileError}</p>}
+            {profileStatus === "saved" && <p className="profile-saved">Gespeichert</p>}
+            <button className="primary-button" disabled={profileStatus === "saving" || profileStatus === "loading"} onClick={saveProfile}>
+              {profileStatus === "saving" ? "Wird gespeichert …" : profile.usernameLocked ? "Speichern" : profile.username ? "Profil und Username speichern" : "Username reservieren"}
+            </button>
+          </section>
+        )}
+
+        {page === "check" && (
+          <section className="profile-panel">
+            <label className="check-time-control profile-inline-control">
+              <span>CHECK-ZEIT</span>
+              <input
+                aria-label="Daily Check Uhrzeit"
+                type="time"
+                min="20:00"
+                max="23:00"
+                step="300"
+                value={cycle.checkTime}
+                disabled={checkTimeStatus === "saving"}
+                onChange={(event) => void updateCheckTime(event.target.value)}
+              />
+              <small>
+                {checkTimeStatus === "saving"
+                  ? "Wird gespeichert …"
+                  : checkTimeStatus === "saved"
+                    ? "Gespeichert · öffnet täglich bis 00:00"
+                    : "Öffnet täglich bis 00:00"}
+              </small>
+              {checkTimeError && <p className="profile-error" role="alert">{checkTimeError}</p>}
+            </label>
+            <div className="profile-panel-row">
+              <div>
+                <span>Benachrichtigungen</span>
+                <strong>
+                  {notificationStatus === "granted"
+                    ? `Aktiv · ${cycle.checkTime} Uhr`
+                    : notificationStatus === "denied"
+                      ? "Im Browser blockiert"
+                      : notificationStatus === "unsupported"
+                        ? "Nicht unterstützt"
+                        : "Noch nicht aktiviert"}
+                </strong>
+              </div>
+              {notificationStatus === "granted" ? (
+                <span className="settings-status">Aktiv</span>
+              ) : notificationStatus !== "denied" && notificationStatus !== "unsupported" ? (
+                <button type="button" onClick={requestNotifications}>Aktivieren</button>
+              ) : null}
+            </div>
+          </section>
+        )}
+
+        {page === "account" && (
+          <>
+            <section className="profile-panel account-data-panel">
+              <div>
+                <strong>Deine Daten</strong>
+                <p>Exportiere Profil, Fokusse, Zyklen, Daily Checks und Reflexionen als JSON-Datei.</p>
+              </div>
+              <button
+                type="button"
+                className="secondary-button"
+                disabled={accountAction !== "idle"}
+                onClick={() => void exportAccount()}
+              >
+                {accountAction === "exporting" ? "Export wird erstellt …" : "Meine Daten exportieren"}
+              </button>
+            </section>
+            <section className="profile-panel account-delete-panel">
+              <div>
+                <strong>ASAS-Account löschen</strong>
+                <p>Entfernt deine ASAS-Daten und dein Profilbild dauerhaft. Dein externes Anmeldekonto bleibt bestehen.</p>
+              </div>
+              {!deleteOpen ? (
+                <button type="button" className="danger-button" onClick={() => setDeleteOpen(true)}>
+                  Accountlöschung öffnen
+                </button>
+              ) : (
+                <div className="account-delete-confirmation">
+                  <label>
+                    <span>Zur Bestätigung eingeben</span>
+                    <input
+                      value={deleteConfirmation}
+                      autoCapitalize="characters"
+                      autoComplete="off"
+                      spellCheck={false}
+                      placeholder="ASAS ACCOUNT LÖSCHEN"
+                      onChange={(event) => setDeleteConfirmation(event.target.value)}
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    className="danger-button solid"
+                    disabled={deleteConfirmation !== "ASAS ACCOUNT LÖSCHEN" || accountAction !== "idle"}
+                    onClick={() => void deleteAccount()}
+                  >
+                    {accountAction === "deleting" ? "Account wird gelöscht …" : "ASAS-Account dauerhaft löschen"}
+                  </button>
+                  <button
+                    type="button"
+                    className="text-button"
+                    disabled={accountAction !== "idle"}
+                    onClick={() => {
+                      setDeleteOpen(false);
+                      setDeleteConfirmation("");
+                    }}
+                  >
+                    Abbrechen
+                  </button>
+                </div>
+              )}
+              {accountError && <p className="profile-error" role="alert">{accountError}</p>}
+            </section>
+          </>
+        )}
+
+        {page === "privacy" && (
+          <section className="profile-panel profile-copy-panel">
+            <article>
+              <strong>Fokusse</strong>
+              <p>Deine drei Fokusse werden privat und accountgebunden gespeichert.</p>
+            </article>
+            <article>
+              <strong>Daily Checks</strong>
+              <p>Tagesauswertungen und Mirror-Rohdaten sind privat und werden nicht an andere Nutzer weitergegeben.</p>
+            </article>
+            <article>
+              <strong>Profil</strong>
+              <p>Anzeigename, Username und Profilbild werden für die Reservierung synchronisiert.</p>
+            </article>
+            <article>
+              <strong>Share-Privatsphäre</strong>
+              <p>Story-Overlays entstehen erst nach deiner bewussten Freigabe im Share Studio.</p>
+            </article>
+          </section>
+        )}
+
+        {page === "how" && (
+          <section className="profile-panel">
+            <p>ASAS verdichtet deine Umsetzung über 30 Tage. Jeden Abend prüfst du ehrlich deine drei Fokusse.</p>
+            <button type="button" className="primary-button" onClick={onRestartHelp}>
+              Tutorial erneut starten
+            </button>
+          </section>
+        )}
+
+        {page === "help" && (
+          <section className="profile-panel">
+            <p>Hilfe und Support werden mit der Mobile-App ausgebaut. Bis dahin nutze die Kontext-Hinweise im Produkt.</p>
+            <button type="button" className="secondary-button" onClick={onRestartHelp}>
+              Hinweise erneut zeigen
+            </button>
+          </section>
+        )}
+
+        {page === "about" && (
+          <section className="profile-panel profile-copy-panel">
+            <article>
+              <strong>Version</strong>
+              <p>ASAS Prototyp · Web</p>
+            </article>
+            <article>
+              <strong>Rechtliches</strong>
+              <p>Impressum, Datenschutz und AGB folgen mit dem produktiven Release.</p>
+            </article>
+          </section>
+        )}
+
+        {page === "rank" && (
+          <section className="profile-panel">
+            <strong className="profile-rank-title">{rank.label}</strong>
+            <p>{rank.next}</p>
+            <p className="profile-dev-note">
+              Eine echte Rangprogression erscheint erst, wenn Mirror und Ranglogik produktiv verfügbar sind.
+            </p>
+          </section>
+        )}
+      </div>
+    );
+  }
 
   return (
-    <div className="view-stack profile-view">
-      <section className="profile-identity-card">
-        <div className="profile-avatar large">
-          {avatarPreview || profile.avatarUrl ? (
-            // Authenticated, device-local preview or same-origin profile image.
+    <div className="profile-hub">
+      <header className="profile-hub-header">
+        <button
+          type="button"
+          className="profile-icon-button"
+          aria-label="Profil schließen"
+          onClick={onClose}
+        >
+          <X size={20} strokeWidth={1.75} />
+        </button>
+        <button
+          type="button"
+          className="profile-rank-pill"
+          onClick={() => setPage("rank")}
+        >
+          {rank.label}
+        </button>
+      </header>
+
+      <section className="profile-identity-center">
+        <div className="profile-avatar hero">
+          {avatarSrc ? (
+            // Same-origin authenticated profile image.
             // eslint-disable-next-line @next/next/no-img-element
-            <img src={avatarPreview || profile.avatarUrl} alt="Dein ASAS Profilbild" />
+            <img src={avatarSrc} alt="" />
           ) : (
-            <span>{(draft.displayName || draft.username || "A").slice(0, 1).toUpperCase()}</span>
+            <span>{(displayName || "A").slice(0, 1).toUpperCase()}</span>
           )}
-          <label aria-label="Profilbild ändern">
-            <span>+</span>
-            <input
-              type="file"
-              accept="image/jpeg,image/png,image/webp"
-              onChange={(event) => uploadAvatar(event.target.files?.[0])}
-            />
-          </label>
         </div>
-        <div>
-          <p className="eyebrow">DEIN PROFIL</p>
-          <h1>{profile.displayName || "Profil einrichten"}</h1>
-          <span>{profile.username ? `@${profile.username}` : "Noch ohne Username"}</span>
+        <h1>{displayName}</h1>
+        <div className="profile-username-row">
+          <span>{usernameLabel}</span>
+          {(profile.username || draft.username) && (
+            <button type="button" className="profile-share-icon" aria-label="Profil teilen" disabled>
+              <Share2 size={16} strokeWidth={1.75} />
+            </button>
+          )}
         </div>
       </section>
 
-      <section className="profile-editor">
-        <header>
-          <div>
-            <span>IDENTITÄT</span>
-            <strong>So erscheinst du in ASAS</strong>
-          </div>
-          {profileStatus === "saved" && <i>Gespeichert</i>}
-        </header>
-        <label>
-          <span>Anzeigename</span>
-          <input
-            value={draft.displayName}
-            maxLength={40}
-            placeholder="Dein Name"
-            onChange={(event) => setDraft((current) => ({ ...current, displayName: event.target.value }))}
-          />
-        </label>
-        <label>
-          <span>Username</span>
-          <div className="username-input">
-            <i>@</i>
-            <input
-              value={draft.username}
-              disabled={profile.usernameLocked}
-              maxLength={20}
-              autoCapitalize="none"
-              autoCorrect="off"
-              placeholder="deinname"
-              onChange={(event) =>
-                setDraft((current) => ({
+      <button type="button" className="profile-rank-card" onClick={() => setPage("rank")}>
+        <div>
+          <span>Dein Rang</span>
+          <strong>{rank.label}</strong>
+          <p>Schließe Zyklen und Mirrors ab, um deinen Rang sichtbar zu machen.</p>
+        </div>
+        <div className="profile-rank-motif" aria-hidden="true">
+          <i />
+        </div>
+        <ChevronRight size={18} strokeWidth={1.75} className="profile-rank-chevron" />
+      </button>
+
+      <section className="profile-menu-box" aria-label="Einstellungen">
+        {menuItems.map(({ id, label, icon: Icon }) => (
+          <button type="button" className="profile-menu-row" key={id} onClick={() => setPage(id)}>
+            <span className="profile-menu-icon" aria-hidden="true">
+              <Icon size={20} strokeWidth={1.75} />
+            </span>
+            <span className="profile-menu-label">{label}</span>
+            <ChevronRight size={18} strokeWidth={1.75} />
+          </button>
+        ))}
+      </section>
+
+      {showPrototypeTools && (
+        <details className="demo-panel profile-prototype-tools">
+          <summary>
+            <div>
+              <span>PROTOTYP-WERKZEUGE</span>
+              <strong>30-Tage-Ablauf testen</strong>
+            </div>
+            <i aria-hidden="true">+</i>
+          </summary>
+          <header>
+            <div>
+              <span>TESTMODUS</span>
+              <p>Prüfe den 30-Tage-Ablauf, ohne wirklich zu warten.</p>
+            </div>
+            <button
+              className={state.demo.enabled ? "switch active" : "switch"}
+              onClick={() =>
+                update((current) => ({
                   ...current,
-                  username: event.target.value.toLowerCase().replace(/[^a-z0-9._]/g, ""),
+                  demo: {
+                    enabled: !current.demo.enabled,
+                    nowIso: current.demo.enabled
+                      ? new Date().toISOString()
+                      : `${cycle.startDay}T${cycle.checkTime}:00`,
+                  },
                 }))
               }
-            />
-            {profile.usernameLocked && <b>Reserviert</b>}
-          </div>
-          <small>
-            {profile.usernameLocked
-              ? `Nächste Änderung ab ${profile.usernameChangeAvailableAt ? new Date(profile.usernameChangeAvailableAt).toLocaleDateString("de-DE") : "in 28 Tagen"}.`
-              : profile.username
-                ? "Du kannst deinen Username jetzt ändern. Danach wieder in 28 Tagen."
-                : "3–20 Zeichen. Anschließend alle 28 Tage änderbar."}
-          </small>
-        </label>
-        <label>
-          <span>Kurzbeschreibung</span>
-          <textarea
-            value={draft.bio}
-            maxLength={120}
-            rows={3}
-            placeholder="Woran arbeitest du gerade?"
-            onChange={(event) => setDraft((current) => ({ ...current, bio: event.target.value }))}
-          />
-          <small>{draft.bio.length}/120</small>
-        </label>
-        {profileError && <p className="profile-error" role="alert">{profileError}</p>}
-        <button className="primary-button" disabled={profileStatus === "saving" || profileStatus === "loading"} onClick={saveProfile}>
-          {profileStatus === "saving" ? "Wird gespeichert …" : profile.usernameLocked ? "Profil aktualisieren" : profile.username ? "Profil und Username speichern" : "Username reservieren"}
-        </button>
-      </section>
-
-      <section className="profile-control-grid">
-        <label className="check-time-control">
-          <span>DAILY CHECK</span>
-          <input
-            aria-label="Daily Check Uhrzeit"
-            type="time"
-            min="20:00"
-            max="23:00"
-            step="300"
-            value={cycle.checkTime}
-            onChange={(event) => updateCheckTime(event.target.value)}
-          />
-          <small>bis 00:00</small>
-        </label>
-        <article>
-          <span>ZYKLUS</span>
-          <strong>30</strong>
-          <small>Tage</small>
-        </article>
-      </section>
-
-      <section className="settings-card tutorial-replay-card">
-        <div>
-          <span>SO FUNKTIONIERT ASAS</span>
-          <strong>Kontext-Hinweise erneut zeigen</strong>
-        </div>
-        <button onClick={onRestartHelp}>Aktivieren</button>
-      </section>
-
-      <section className="settings-card notification-settings-card">
-        <div>
-          <span>DAILY-CHECK-ERINNERUNG</span>
-          <strong>{notificationStatus === "granted" ? `Aktiv · ${cycle.checkTime} Uhr` : "Auf diesem Gerät verwalten"}</strong>
-          <small>ASAS fragt nur nach deiner ausdrücklichen Zustimmung.</small>
-        </div>
-        {notificationStatus === "granted" ? (
-          <span className="settings-status">Aktiv</span>
-        ) : notificationStatus === "denied" ? (
-          <span className="settings-status">Im Browser blockiert</span>
-        ) : notificationStatus === "unsupported" ? (
-          <span className="settings-status">Nicht unterstützt</span>
-        ) : (
-          <button onClick={requestNotifications}>Aktivieren</button>
-        )}
-      </section>
-
-      <details className="demo-panel">
-        <summary>
-          <div>
-            <span>PROTOTYP-WERKZEUGE</span>
-            <strong>30-Tage-Ablauf testen</strong>
-          </div>
-          <i aria-hidden="true">+</i>
-        </summary>
-        <header>
-          <div>
-            <span>TESTMODUS</span>
-            <p>Prüfe den 30-Tage-Ablauf, ohne wirklich zu warten.</p>
-          </div>
-          <button
-            className={state.demo.enabled ? "switch active" : "switch"}
-            onClick={() =>
-              update((current) => ({
-                ...current,
-                demo: {
-                  enabled: !current.demo.enabled,
-                  nowIso: current.demo.enabled
-                    ? new Date().toISOString()
-                    : `${cycle.startDay}T${cycle.checkTime}:00`,
-                },
-              }))
-            }
-            aria-label="Testmodus umschalten"
-          >
-            <i />
-          </button>
-        </header>
-        {state.demo.enabled && (
-          <div className="demo-controls">
-            <p>
-              Simuliert: <strong>{formatDay(demoDay)}</strong>
-            </p>
-            <button onClick={() => setDemoNow(`${demoDay}T${cycle.checkTime}:00`)}>
-              Check öffnen
-            </button>
-            <button
-              onClick={() =>
-                setDemoNow(`${addDays(demoDay, 1)}T${cycle.checkTime}:00`)
-              }
+              aria-label="Testmodus umschalten"
             >
-              +1 Tag
+              <i />
             </button>
-            <button onClick={() => setDemoNow(`${cycle.endDay}T${cycle.checkTime}:00`)}>
-              Tag 30
-            </button>
-            <button onClick={() => setDemoNow(`${addDays(cycle.endDay, 1)}T12:00:00`)}>
-              Mirror öffnen
-            </button>
-          </div>
-        )}
-      </details>
-      <section className="profile-privacy-note">
-        <span>PRIVAT</span>
-        <p>Fokusse, Daily Checks und Mirror-Daten bleiben in diesem Prototyp auf deinem Gerät. Nur Profil und reservierter Username werden synchronisiert.</p>
-      </section>
-      <button className="danger-button" onClick={onReset}>
-        Testdaten vollständig löschen
-      </button>
+          </header>
+          {state.demo.enabled && (
+            <div className="demo-controls">
+              <p>
+                Simuliert: <strong>{formatDay(demoDay)}</strong>
+              </p>
+              <button onClick={() => setDemoNow(`${demoDay}T${cycle.checkTime}:00`)}>
+                Check öffnen
+              </button>
+              <button
+                onClick={() =>
+                  setDemoNow(`${addDays(demoDay, 1)}T${cycle.checkTime}:00`)
+                }
+              >
+                +1 Tag
+              </button>
+              <button onClick={() => setDemoNow(`${cycle.endDay}T${cycle.checkTime}:00`)}>
+                Tag 30
+              </button>
+              <button onClick={() => setDemoNow(`${addDays(cycle.endDay, 1)}T12:00:00`)}>
+                Mirror öffnen
+              </button>
+            </div>
+          )}
+        </details>
+      )}
+
+      {showPrototypeTools && (
+        <button className="danger-button" onClick={onReset}>
+          Lokale Testdaten löschen
+        </button>
+      )}
     </div>
   );
 }
@@ -2137,10 +2887,18 @@ function ProfileView({
 export default function AsasApp() {
   const [state, setState] = useState<AppState>(createInitialState);
   const [hydrated, setHydrated] = useState(false);
+  const [syncStatus, setSyncStatus] = useState<"loading" | "ready" | "error" | "unauthenticated">("loading");
+  const [syncError, setSyncError] = useState("");
+  const [cycleSaving, setCycleSaving] = useState(false);
+  const [cycleError, setCycleError] = useState("");
+  const [checkSaving, setCheckSaving] = useState(false);
+  const [checkError, setCheckError] = useState("");
   const [realNow, setRealNow] = useState(() => new Date());
   const [tab, setTab] = useState<AppTab>("today");
+  const [profileReturnTab, setProfileReturnTab] = useState<AppTab>("today");
   const [checkOpen, setCheckOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
+  const [progressFocusDay, setProgressFocusDay] = useState<string | null>(null);
   const [resetOpen, setResetOpen] = useState(false);
   const [tabMotion, setTabMotion] = useState<"forward" | "backward">("forward");
   const lastReminderDay = useRef<string | null>(null);
@@ -2150,20 +2908,97 @@ export default function AsasApp() {
     (recipe: (current: AppState) => AppState) => setState(recipe),
     [],
   );
+  const syncFromServer = useCallback(async (cachedState: AppState) => {
+    setSyncStatus("loading");
+    setSyncError("");
+    try {
+      const response = await fetch("/api/state", { cache: "no-store" });
+      const data = (await response.json().catch(() => ({}))) as {
+        state?: ServerSnapshot;
+        error?: string;
+      };
+      if (response.status === 401) {
+        setSyncStatus("unauthenticated");
+        setSyncError(data.error || "Anmeldung erforderlich.");
+        return;
+      }
+      if (!response.ok || !data.state) {
+        throw new Error(data.error || "Deine ASAS-Daten konnten nicht geladen werden.");
+      }
+
+      let snapshot = data.state;
+      if (!snapshot.cycle && cachedState.cycle) {
+        const migrationResponse = await fetch("/api/migrate", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            migrationKey: `local:${cachedState.cycle.id}`,
+            cycle: {
+              startDay: cachedState.cycle.startDay,
+              endDay: cachedState.cycle.endDay,
+              timezone: cachedState.cycle.timezone,
+              checkTime: cachedState.cycle.checkTime,
+              focuses: cachedState.cycle.focuses.map(({ kind, name, startPoint, goal, dailyCriterion }) => ({
+                kind,
+                name,
+                startPoint,
+                goal,
+                dailyCriterion,
+              })),
+            },
+            checks: cachedState.checks.map(({ day, status, answers, reflection }) => ({
+              day,
+              status,
+              answers,
+              reflection: reflection ?? "",
+            })),
+          }),
+        });
+        const migrationData = (await migrationResponse.json().catch(() => ({}))) as {
+          state?: ServerSnapshot;
+          error?: string;
+        };
+        if (!migrationResponse.ok || !migrationData.state) {
+          throw new Error(migrationData.error || "Lokale Daten konnten nicht sicher übertragen werden.");
+        }
+        snapshot = migrationData.state;
+      }
+
+      setState((current) => applyServerSnapshot(current, snapshot));
+      setSyncStatus("ready");
+    } catch (error) {
+      setSyncStatus("error");
+      setSyncError(error instanceof Error ? error.message : "ASAS ist gerade nicht erreichbar.");
+    }
+  }, []);
   const now = useMemo(
     () => (state.demo.enabled ? new Date(state.demo.nowIso) : realNow),
     [realNow, state.demo.enabled, state.demo.nowIso],
   );
 
   useEffect(() => {
-    loadState<Record<string, unknown>>()
-      .then((saved) => setState((current) => migrateAppState(saved, current)))
-      .finally(() => setHydrated(true));
-
+    let cancelled = false;
+    void (async () => {
+      let cached = createInitialState();
+      try {
+        const saved = await loadState<Record<string, unknown>>();
+        cached = migrateAppState(saved, cached);
+      } catch {
+        // A corrupt cache must never prevent the authoritative server state from loading.
+        cached = createInitialState();
+      }
+      if (cancelled) return;
+      setState(cached);
+      await syncFromServer(cached);
+      if (!cancelled) setHydrated(true);
+    })();
     if ("serviceWorker" in navigator) {
       navigator.serviceWorker.register("/sw.js").catch(() => undefined);
     }
-  }, []);
+    return () => {
+      cancelled = true;
+    };
+  }, [syncFromServer]);
 
   useEffect(() => {
     const timer = window.setInterval(() => setRealNow(new Date()), 30_000);
@@ -2172,7 +3007,7 @@ export default function AsasApp() {
 
   useEffect(() => {
     if (!hydrated) return;
-    void saveState(state);
+    void saveState(state).catch(() => undefined);
   }, [hydrated, state]);
 
   const visibleChecks = useMemo(() => {
@@ -2227,60 +3062,87 @@ export default function AsasApp() {
     );
   }, [hydrated, realNow, state.checks, state.cycle, state.demo.enabled]);
 
-  const startCycle = () => {
-    const realNow = new Date();
-    const realToday = dateKeyLocal(realNow);
-    const checkMinutes =
-      Number(state.draft.checkTime.slice(0, 2)) * 60 +
-      Number(state.draft.checkTime.slice(3));
-    const passed = currentMinutes(realNow) >= checkMinutes;
-    const startChoice = passed ? "tomorrow" : state.draft.startChoice;
-    const startDay = startChoice === "today" ? realToday : addDays(realToday, 1);
-    const cycle: Cycle = {
-      id: createLocalId(),
-      startDay,
-      endDay: addDays(startDay, CYCLE_LENGTH - 1),
-      timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "Europe/Berlin",
-      checkTime: state.draft.checkTime,
-      frameImpulse: { ...FRAME_IMPULSE, lines: [...FRAME_IMPULSE.lines] },
-      focuses: state.draft.focuses.map((focus) => ({ ...focus })),
-    };
+  const startCycle = async () => {
+    if (cycleSaving) return;
+    if (syncStatus !== "ready") {
+      setCycleError("ASAS muss verbunden sein, bevor der Zyklus sicher gestartet werden kann.");
+      return;
+    }
+    const idempotencyKey = state.draft.cycleIdempotencyKey || `cycle:${createLocalId()}`;
     setState((current) => ({
       ...current,
-      status: "active",
-      cycle,
-      checks: [],
-      help: {
-        cycleStarted: false,
-        dailyCheck: false,
-        progress: false,
-        story: false,
-        mirror: false,
-      },
-      demo: { enabled: false, nowIso: new Date().toISOString() },
+      draft: { ...current.draft, cycleIdempotencyKey: idempotencyKey },
     }));
+    setCycleSaving(true);
+    setCycleError("");
+    try {
+      const response = await fetch("/api/cycles", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "Europe/Berlin",
+          checkTime: state.draft.checkTime,
+          startChoice: state.draft.startChoice,
+          idempotencyKey,
+          focuses: state.draft.focuses.map(({ kind, name, startPoint, goal, dailyCriterion }) => ({
+            kind,
+            name,
+            startPoint,
+            goal,
+            dailyCriterion,
+          })),
+        }),
+      });
+      const data = (await response.json().catch(() => ({}))) as {
+        state?: ServerSnapshot;
+        error?: string;
+      };
+      if (!response.ok || !data.state) throw new Error(data.error || "Zyklus konnte nicht gestartet werden.");
+      setState((current) => applyServerSnapshot(current, data.state!));
+    } catch (error) {
+      setCycleError(error instanceof Error ? error.message : "Zyklus konnte nicht gestartet werden.");
+    } finally {
+      setCycleSaving(false);
+    }
   };
 
-  const submitCheck = (answers: boolean[], reflection: string) => {
-    if (!state.cycle) return;
-    const day = dateKeyLocal(now);
-    const completed = answers.filter(Boolean).length;
-    const check: DailyCheck = {
-      day,
-      status: "submitted",
-      answers,
-      completed,
-      score: scoreForCompleted(completed),
-      submittedAt: now.toISOString(),
-      reflection: reflection || undefined,
-    };
-    setState((current) => ({
-      ...current,
-      checks: [...current.checks.filter((item) => item.day !== day), check].sort(
-        (a, b) => a.day.localeCompare(b.day),
-      ),
-    }));
-    setCheckOpen(false);
+  const submitCheck = async (answers: boolean[], reflection: string) => {
+    if (!state.cycle || checkSaving) return;
+    if (syncStatus !== "ready") {
+      setCheckError("Keine Verbindung. Deine Antworten wurden noch nicht gespeichert.");
+      return;
+    }
+    setCheckSaving(true);
+    setCheckError("");
+    try {
+      const response = await fetch("/api/daily-checks", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          cycleId: state.cycle.id,
+          answers,
+          reflection,
+          idempotencyKey: `check:${createLocalId()}`,
+        }),
+      });
+      const data = (await response.json().catch(() => ({}))) as {
+        check?: DailyCheck;
+        error?: string;
+      };
+      if (!response.ok || !data.check) {
+        throw new Error(data.error || "Daily Check konnte nicht gespeichert werden.");
+      }
+      setState((current) => ({
+        ...current,
+        checks: [...current.checks.filter((item) => item.day !== data.check!.day), data.check!]
+          .sort((left, right) => left.day.localeCompare(right.day)),
+      }));
+      setCheckOpen(false);
+    } catch (error) {
+      setCheckError(error instanceof Error ? error.message : "Daily Check konnte nicht gespeichert werden.");
+    } finally {
+      setCheckSaving(false);
+    }
   };
 
   const reset = async () => {
@@ -2288,6 +3150,19 @@ export default function AsasApp() {
     setState(createInitialState());
     setTab("today");
     setResetOpen(false);
+  };
+
+  const prepareNextCycle = () => {
+    if (state.cycle?.status !== "completed" || syncStatus !== "ready") return;
+    const fresh = createInitialState();
+    setState((current) => ({
+      ...fresh,
+      profile: current.profile,
+      help: current.help,
+    }));
+    setCycleError("");
+    setTab("today");
+    window.requestAnimationFrame(() => window.scrollTo({ top: 0, behavior: "auto" }));
   };
 
   if (!hydrated) {
@@ -2299,8 +3174,38 @@ export default function AsasApp() {
     );
   }
 
+  if (syncStatus === "unauthenticated") {
+    return (
+      <main className="loading-screen auth-required-screen">
+        <span className="wordmark">ASAS</span>
+        <h1>Anmeldung erforderlich</h1>
+        <p>Deine Zyklen und Daily Checks werden sicher deinem Account zugeordnet.</p>
+        <a className="primary-button" href="/signin-with-chatgpt?return_to=%2F">Mit ChatGPT anmelden</a>
+      </main>
+    );
+  }
+
+  if (syncStatus === "error" && !state.cycle) {
+    return (
+      <main className="loading-screen auth-required-screen">
+        <span className="wordmark">ASAS</span>
+        <h1>Verbindung unterbrochen</h1>
+        <p role="alert">{syncError}</p>
+        <button className="primary-button" onClick={() => void syncFromServer(state)}>Erneut versuchen</button>
+      </main>
+    );
+  }
+
   if (state.status === "onboarding" || !state.cycle) {
-    return <Onboarding state={state} update={update} onStart={startCycle} />;
+    return (
+      <Onboarding
+        state={state}
+        update={update}
+        onStart={startCycle}
+        starting={cycleSaving}
+        startError={cycleError}
+      />
+    );
   }
 
   const today = dateKeyLocal(now);
@@ -2312,13 +3217,16 @@ export default function AsasApp() {
     Math.min(CYCLE_LENGTH, cycleDayFor(state.cycle.startDay, today)),
   );
   const streaks = calculateStreaks(visibleChecks);
-  const currentRank = rankForChecks(visibleChecks);
+  const currentRank = unresolvedRankStatus();
   const hasSubmittedCheck = visibleChecks.some((check) => check.status === "submitted");
   const dismissHelp = (key: keyof ContextHelpState) =>
     update((current) => ({ ...current, help: { ...current.help, [key]: true } }));
 
-  const navigateToTab = (nextTab: AppTab) => {
-    if (nextTab === tab) return;
+  const navigateToTab = (nextTab: AppTab, options?: { progressDay?: string | null }) => {
+    if (nextTab === tab && !(nextTab === "progress" && options && "progressDay" in options)) return;
+    if (nextTab === "profile" && tab !== "profile") {
+      setProfileReturnTab(tab);
+    }
     const currentIndex = PRIMARY_TABS.findIndex(({ id }) => id === tab);
     const nextIndex = PRIMARY_TABS.findIndex(({ id }) => id === nextTab);
     setTabMotion(
@@ -2326,6 +3234,11 @@ export default function AsasApp() {
         ? "forward"
         : "backward",
     );
+    if (nextTab === "progress") {
+      setProgressFocusDay(options && "progressDay" in options ? options.progressDay ?? null : null);
+    } else {
+      setProgressFocusDay(null);
+    }
     setTab(nextTab);
     window.requestAnimationFrame(() => window.scrollTo({ top: 0, behavior: "auto" }));
   };
@@ -2353,110 +3266,125 @@ export default function AsasApp() {
   };
 
   return (
-    <main className={`app-shell tab-${tab}${tab === "today" ? " ambient-today" : ""}`}>
-      {tab === "today" && <AmbientBackdrop />}
-      <header className="app-header">
-        <button className="wordmark-button" onClick={() => navigateToTab("today")}>
-          {/* Static brand asset; intrinsic size is handled by the app header. */}
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img className="header-wordmark" src="/asas-wordmark-white.png" alt="ASAS" />
-        </button>
-        <div className="app-header-actions">
-          <span className="rank-chip"><i />{currentRank.label}</span>
-          <button
-            aria-label="Story Studio öffnen"
-            className="story-trigger"
-            disabled={!latestCheck}
-            onClick={() => setShareOpen(true)}
-          >
-            <Share2 size={22} strokeWidth={1.75} />
-          </button>
-          <button
-            aria-label="Profil und Einstellungen"
-            className={tab === "profile" ? "profile-trigger active" : "profile-trigger"}
-            onClick={() => navigateToTab("profile")}
-          >
-            {state.profile?.avatarUrl ? (
-              // Same-origin authenticated profile image.
-              // eslint-disable-next-line @next/next/no-img-element
-              <img src={state.profile.avatarUrl} alt="" />
-            ) : (
-              <AppIcon name="profile" />
-            )}
-          </button>
+    <main className={`app-shell tab-${tab}${tab === "today" ? " ambient-today" : ""}${tab === "profile" ? " profile-open" : ""}`}>
+      {syncStatus === "error" && (
+        <div className="sync-banner" role="alert">
+          <span>{syncError} Änderungen sind bis zur Verbindung gesperrt.</span>
+          <button type="button" onClick={() => void syncFromServer(state)}>Erneut versuchen</button>
         </div>
-      </header>
-      <section
-        className={`app-content tab-motion-${tabMotion}`}
-        key={tab}
-        onTouchCancel={() => { swipeStart.current = null; }}
-        onTouchEnd={handleSwipeEnd}
-        onTouchStart={handleSwipeStart}
-      >
-        {tab === "today" && (
-          <TodayView
-            state={visibleState}
-            now={now}
-            onOpenCheck={() => setCheckOpen(true)}
-            onShare={() => setShareOpen(true)}
-            onOpenProgress={() => navigateToTab("progress")}
-            canShare={Boolean(latestCheck)}
-            showCycleStartedHelp={!state.help.cycleStarted}
-            onDismissCycleStartedHelp={() => dismissHelp("cycleStarted")}
-            showStoryHelp={Boolean(latestCheck) && !state.help.story}
-            onDismissStoryHelp={() => dismissHelp("story")}
-          />
-        )}
-        {tab === "cycle" && <CycleView cycle={state.cycle} checks={visibleChecks} now={now} />}
-        {tab === "progress" && (
-          <ProgressView
-            state={visibleState}
-            now={now}
-            showProgressHelp={hasSubmittedCheck && !state.help.progress}
-            onDismissProgressHelp={() => dismissHelp("progress")}
-            showMirrorHelp={!state.help.mirror}
-            onDismissMirrorHelp={() => dismissHelp("mirror")}
-          />
-        )}
-        {tab === "profile" && (
-          <ProfileView
-            state={state}
-            update={update}
-            onReset={() => setResetOpen(true)}
-            onRestartHelp={() => {
-              update((current) => ({
-                ...current,
-                help: {
-                  cycleStarted: false,
-                  dailyCheck: false,
-                  progress: false,
-                  story: false,
-                  mirror: false,
-                },
-              }));
-              navigateToTab("today");
-            }}
-          />
-        )}
-      </section>
-      <nav
-        className="bottom-nav"
-        aria-label="Hauptnavigation"
-        onTouchCancel={() => { swipeStart.current = null; }}
-        onTouchEnd={handleSwipeEnd}
-        onTouchStart={handleSwipeStart}
-      >
-        {PRIMARY_TABS.map(({ id, label }) => (
-          <button
-            className={tab === id ? "active" : ""}
-            key={id}
-            onClick={() => navigateToTab(id)}
+      )}
+      {tab === "profile" ? (
+        <ProfileView
+          state={state}
+          update={update}
+          onClose={() => navigateToTab(profileReturnTab === "profile" ? "today" : profileReturnTab)}
+          onReset={() => setResetOpen(true)}
+          onRestartHelp={() => {
+            update((current) => ({
+              ...current,
+              help: {
+                cycleStarted: false,
+                dailyCheck: false,
+                progress: false,
+                story: false,
+                mirror: false,
+              },
+            }));
+            navigateToTab("today");
+          }}
+        />
+      ) : (
+        <>
+          {tab === "today" && <AmbientBackdrop />}
+          <header className="app-header">
+            <button className="wordmark-button" onClick={() => navigateToTab("today")}>
+              {/* Static brand asset; intrinsic size is handled by the app header. */}
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img className="header-wordmark" src="/asas-wordmark-white.png" alt="ASAS" />
+            </button>
+            <div className="app-header-actions">
+              <span className="rank-chip"><i />{currentRank.label}</span>
+              <button
+                aria-label="Story Studio öffnen"
+                className="story-trigger"
+                disabled={!latestCheck}
+                onClick={() => setShareOpen(true)}
+              >
+                <Share2 size={22} strokeWidth={1.75} />
+              </button>
+              <button
+                aria-label="Profil und Einstellungen"
+                className="profile-trigger"
+                onClick={() => navigateToTab("profile")}
+              >
+                {state.profile?.avatarUrl ? (
+                  // Same-origin authenticated profile image.
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={state.profile.avatarUrl} alt="" />
+                ) : (
+                  <AppIcon name="profile" />
+                )}
+              </button>
+            </div>
+          </header>
+          <section
+            className={`app-content tab-motion-${tabMotion}`}
+            key={tab}
+            onTouchCancel={() => { swipeStart.current = null; }}
+            onTouchEnd={handleSwipeEnd}
+            onTouchStart={handleSwipeStart}
           >
-            <AppIcon name={id} />
-            <span>{label}</span>
-          </button>
-        ))}
-      </nav>
+            {tab === "today" && (
+              <RevolutTodayView
+                state={visibleState}
+                now={now}
+                onOpenCheck={() => {
+                  setCheckError("");
+                  setCheckOpen(true);
+                }}
+                onShare={() => setShareOpen(true)}
+                onOpenProgress={(day) => navigateToTab("progress", { progressDay: day ?? null })}
+                onStartNewCycle={prepareNextCycle}
+                canShare={Boolean(latestCheck)}
+                showCycleStartedHelp={!state.help.cycleStarted}
+                onDismissCycleStartedHelp={() => dismissHelp("cycleStarted")}
+                showStoryHelp={Boolean(latestCheck) && !state.help.story}
+                onDismissStoryHelp={() => dismissHelp("story")}
+              />
+            )}
+            {tab === "cycle" && <CycleView cycle={state.cycle} checks={visibleChecks} now={now} />}
+            {tab === "progress" && (
+              <ProgressView
+                state={visibleState}
+                now={now}
+                showProgressHelp={hasSubmittedCheck && !state.help.progress}
+                onDismissProgressHelp={() => dismissHelp("progress")}
+                showMirrorHelp={!state.help.mirror}
+                onDismissMirrorHelp={() => dismissHelp("mirror")}
+                initialSelectedDay={progressFocusDay}
+              />
+            )}
+          </section>
+          <nav
+            className="bottom-nav"
+            aria-label="Hauptnavigation"
+            onTouchCancel={() => { swipeStart.current = null; }}
+            onTouchEnd={handleSwipeEnd}
+            onTouchStart={handleSwipeStart}
+          >
+            {PRIMARY_TABS.map(({ id, label }) => (
+              <button
+                className={tab === id ? "active" : ""}
+                key={id}
+                onClick={() => navigateToTab(id)}
+              >
+                <AppIcon name={id} />
+                <span>{label}</span>
+              </button>
+            ))}
+          </nav>
+        </>
+      )}
       {checkOpen && (
         <DailyCheckFlow
           focuses={state.cycle.focuses}
@@ -2465,6 +3393,8 @@ export default function AsasApp() {
           onDismissHelp={() => dismissHelp("dailyCheck")}
           onClose={() => setCheckOpen(false)}
           onSubmit={submitCheck}
+          submitting={checkSaving}
+          submitError={checkError}
         />
       )}
       {shareOpen && latestCheck && (

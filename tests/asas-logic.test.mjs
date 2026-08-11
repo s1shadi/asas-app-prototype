@@ -5,19 +5,23 @@ import {
   calculateMirror,
   calculateStreaks,
   checkWindowState,
+  getCyclePerformance,
+  getDailyPerformance,
+  getFinalizedCycleDays,
+  getRollingPerformance,
   reconcileMissedChecks,
   scoreForCompleted,
 } from "../app/lib/asas-logic.mjs";
 
 test("maps all four focus counts to the bot-compatible score", () => {
-  assert.deepEqual([0, 1, 2, 3].map(scoreForCompleted), [0, 35, 75, 100]);
+  assert.deepEqual([0, 1, 2, 3].map(scoreForCompleted), [0, 33, 67, 100]);
 });
 
 test("scores all eight possible yes-no combinations", () => {
   for (let mask = 0; mask < 8; mask += 1) {
     const answers = [0, 1, 2].map((bit) => Boolean(mask & (1 << bit)));
     const completed = answers.filter(Boolean).length;
-    assert.equal(scoreForCompleted(completed), [0, 35, 75, 100][completed]);
+    assert.equal(scoreForCompleted(completed), [0, 33, 67, 100][completed]);
   }
 });
 
@@ -76,7 +80,7 @@ test("records elapsed unanswered days as missed without rewriting submitted chec
 test("separates check-in and full-implementation streaks", () => {
   const checks = [
     ["2026-08-01", 100],
-    ["2026-08-02", 75],
+    ["2026-08-02", 67],
     ["2026-08-03", 100],
   ].map(([day, score]) => ({
     day,
@@ -97,11 +101,118 @@ test("calculates mirror percentages against all 30 days", () => {
     status: "submitted",
     answers: [true, true, index < 15],
     completed: index < 15 ? 3 : 2,
-    score: index < 15 ? 100 : 75,
+    score: index < 15 ? 100 : 67,
     submittedAt: "2026-08-01T20:00:00Z",
   }));
   const mirror = calculateMirror(checks);
-  assert.equal(mirror.totalPercent, 88);
+  assert.equal(mirror.totalPercent, 84);
   assert.equal(mirror.consistencyPercent, 100);
   assert.deepEqual(mirror.focusRates, [100, 100, 50]);
+});
+
+test("maps daily performance and ignores open current days", () => {
+  assert.equal(getDailyPerformance(null), null);
+  assert.deepEqual(getDailyPerformance({
+    day: "2026-08-02",
+    status: "missed",
+    answers: [false, false, false],
+    completed: 0,
+    score: 0,
+  }), {
+    day: "2026-08-02",
+    score: 0,
+    completed: 0,
+    possible: 3,
+    status: "missed",
+    answers: [false, false, false],
+  });
+  assert.equal(getDailyPerformance({
+    day: "2026-08-02",
+    status: "submitted",
+    answers: [true, true, false],
+    completed: 2,
+    score: 67,
+  })?.score, 67);
+
+  const checks = [
+    {
+      day: "2026-08-01",
+      status: "submitted",
+      answers: [true, true, true],
+      completed: 3,
+      score: 100,
+    },
+    {
+      day: "2026-08-02",
+      status: "missed",
+      answers: [false, false, false],
+      completed: 0,
+      score: 0,
+    },
+    {
+      day: "2026-08-03",
+      status: "submitted",
+      answers: [true, false, false],
+      completed: 1,
+      score: 33,
+    },
+    {
+      day: "2026-08-04",
+      status: "submitted",
+      answers: [true, false, false],
+      completed: 1,
+      score: 33,
+    },
+  ];
+
+  const beforeSeven = getFinalizedCycleDays({
+    checks,
+    cycleStartDay: "2026-08-01",
+    cycleEndDay: "2026-08-30",
+    currentDay: "2026-08-04",
+  });
+  // Current day 4 is submitted, so included; open day would be excluded.
+  assert.equal(beforeSeven.length, 4);
+  const rollingEarly = getRollingPerformance({ days: beforeSeven, windowSize: 7 });
+  assert.equal(rollingEarly.window, "since-start");
+  assert.equal(rollingEarly.percent, 42);
+  assert.equal(rollingEarly.completedFocuses, 5);
+  assert.equal(rollingEarly.possibleFocuses, 12);
+
+  const openToday = getFinalizedCycleDays({
+    checks: checks.slice(0, 3),
+    cycleStartDay: "2026-08-01",
+    cycleEndDay: "2026-08-30",
+    currentDay: "2026-08-04",
+  });
+  assert.equal(openToday.length, 3);
+  assert.ok(openToday.every((day) => day.day !== "2026-08-04"));
+
+  const sevenScores = [100, 67, 100, 33, 67, 100, 67];
+  const sevenDays = sevenScores.map((score, index) => ({
+    day: addDays("2026-08-01", index),
+    score,
+    completed: score === 100 ? 3 : score === 67 ? 2 : score === 33 ? 1 : 0,
+    possible: 3,
+    status: score === 0 ? "missed" : "submitted",
+    answers: [true, true, true],
+  }));
+  const rolling = getRollingPerformance({ days: sevenDays, windowSize: 7 });
+  assert.equal(rolling.window, "rolling");
+  assert.equal(rolling.percent, 76);
+  assert.equal(rolling.completedFocuses, 16);
+  assert.equal(rolling.possibleFocuses, 21);
+
+  const cycle = getCyclePerformance({
+    days: [
+      { day: "2026-08-01", score: 100, completed: 3, possible: 3, status: "submitted", answers: [true, true, true] },
+      { day: "2026-08-02", score: 0, completed: 0, possible: 3, status: "missed", answers: [false, false, false] },
+      { day: "2026-08-03", score: 67, completed: 2, possible: 3, status: "submitted", answers: [true, true, false] },
+      { day: "2026-08-04", score: 0, completed: 0, possible: 3, status: "submitted", answers: [false, false, false] },
+    ],
+  });
+  assert.equal(cycle.percent, 42);
+  assert.equal(cycle.completedFocuses, 5);
+  assert.equal(cycle.possibleFocuses, 12);
+  assert.equal(cycle.window, "cycle");
 });

@@ -54,3 +54,13 @@ export async function clearState(): Promise<void> {
     transaction.onerror = () => reject(transaction.error);
   });
 }
+
+export async function clearAccountState(): Promise<void> {
+  await clearState();
+  if (typeof window === "undefined") return;
+  for (const storage of [window.localStorage, window.sessionStorage]) {
+    const keys = Array.from({ length: storage.length }, (_, index) => storage.key(index))
+      .filter((key): key is string => typeof key === "string" && key.toLowerCase().startsWith("asas"));
+    for (const key of keys) storage.removeItem(key);
+  }
+}

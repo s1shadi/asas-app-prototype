@@ -637,6 +637,34 @@ export function StoryStudio({
     return storeRendered(blob, "image", "png", false);
   };
 
+  const saveTransparentOverlay = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      await waitForFonts();
+      const { canvas, context } = createCanvas();
+      context.clearRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+      prepareStoryContext(context);
+      if (layout === "today") drawHeute(context);
+      else if (layout === "trajectory") drawMomentum(context);
+      else drawZyklus(context);
+      const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
+      if (!blob) throw new Error("Das transparente Overlay konnte nicht erstellt werden.");
+      const url = URL.createObjectURL(blob);
+      const download = document.createElement("a");
+      download.href = url;
+      download.download = `asas-overlay-tag-${cycleDay}.png`;
+      document.body.append(download);
+      download.click();
+      download.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1_000);
+    } catch (nextError) {
+      setError(nextError instanceof Error ? nextError.message : "Overlay konnte nicht gespeichert werden.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const generateVideo = async () => {
     if (!media || media.kind !== "video" || options.background !== "photo") {
       return generateImage();
@@ -897,6 +925,14 @@ export function StoryStudio({
               : media?.kind === "video" && options.background === "photo"
                 ? "Story-Video erstellen"
                 : "Exportieren"}
+          </button>
+          <button
+            type="button"
+            className="story-overlay-export-button"
+            disabled={busy}
+            onClick={() => void saveTransparentOverlay()}
+          >
+            Nur Overlay als transparente PNG speichern
           </button>
           {canShareFiles && (
             <button
