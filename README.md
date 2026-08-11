@@ -2,7 +2,7 @@
 
 ASAS ist eine mobile 30-Tage-Fokus-App. Ein Nutzer definiert einen Hauptfokus, einen Stabilitätsfokus und einen Disziplinfokus, beantwortet täglich einen verbindlichen Check und erhält daraus Performance, Streaks, Tageszusammenfassungen, Fortschrittsansichten und nach Zyklusende einen Mirror.
 
-Der aktuelle Stand ist für eine interne Beta gehärtet. Produktdaten liegen serverseitig in Cloudflare D1, Avatare in R2. Der Browser hält nur UI-Präferenzen, Hilfestatus und einen nicht autoritativen Offline-Snapshot.
+Der aktuelle Stand ist für eine interne Beta gehärtet und in einer getrennten, privaten Creator-Beta-Staging-Site real verifiziert. Produktdaten liegen serverseitig in Cloudflare D1, Avatare in R2. Der Browser hält nur UI-Präferenzen, Hilfestatus und einen nicht autoritativen Offline-Snapshot.
 
 ## Funktionsumfang
 
@@ -15,7 +15,7 @@ Der aktuelle Stand ist für eine interne Beta gehärtet. Produktdaten liegen ser
 - Fortschrittschart, 30-Tage-Raster und ausführliche Tageszusammenfassung
 - Profil, Username-Wechsel nach 28 Tagen und abgesicherter Avatar-Upload
 - Story Studio mit Bild/Video, drei Overlay-Layouts und Export als transparente Overlay-PNG
-- Account-Export und vollständige serverseitige Löschung als API
+- Account-Export und vollständige Löschung mit expliziter Bestätigung in der Profil-UI
 
 ## Architektur
 
@@ -98,7 +98,7 @@ Alle Antworten mit privaten Daten verwenden `Cache-Control: private, no-store`.
 - `GET /api/account`: JSON-Datenexport
 - `DELETE /api/account`: Accountdaten nach exakter Bestätigung `ASAS ACCOUNT LÖSCHEN` entfernen
 
-Die Löschung entfernt ASAS-Daten und das Avatar-Objekt. Das übergeordnete ChatGPT-/Sites-Konto wird dadurch nicht gelöscht. Export und Löschung sind technisch vorhanden, aber noch nicht als Produkt-UI freigeschaltet.
+Die Löschung entfernt ASAS-Daten, das Avatar-Objekt und lokale ASAS-Speicherstände. Das übergeordnete ChatGPT-/Sites-Konto wird dadurch nicht gelöscht.
 
 ## Qualitätsprüfung
 
@@ -117,4 +117,4 @@ Die vorhandene Browser-Erinnerung wird ausschließlich nach einer expliziten Nut
 
 ## Deployment
 
-Dieses Repository enthält die Sites-Konfiguration und einen validierten Worker-Build, führt aber keine Produktionsmigration und kein Produktionsdeployment automatisch aus. Vor Veröffentlichung müssen die Checkliste in [BETA_READINESS.md](./BETA_READINESS.md), das [Threat Model](./THREAT_MODEL.md) und die [Security-/Privacy-Prüfung](./SECURITY_PRIVACY_REVIEW.md) abgezeichnet werden.
+Dieses Repository enthält die Sites-Konfiguration und einen validierten Worker-Build, führt aber keine Produktionsmigration und kein Produktionsdeployment automatisch aus. Die isolierte Staging-Verifikation und alle noch offenen Freigabeschritte stehen im [Creator-Beta-Runbook](./CREATOR_BETA_RUNBOOK.md). Vor Veröffentlichung müssen außerdem die Checkliste in [BETA_READINESS.md](./BETA_READINESS.md), das [Threat Model](./THREAT_MODEL.md) und die [Security-/Privacy-Prüfung](./SECURITY_PRIVACY_REVIEW.md) abgezeichnet werden.

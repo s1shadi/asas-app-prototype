@@ -15,48 +15,60 @@ Stand: 11. August 2026. Diese technische Prüfung ist keine Rechtsberatung.
 | Story-Quellmedium und exportiertes Overlay | lokale Bearbeitung/Download | nur Browsergerät, nicht ASAS-Server |
 | Hilfestatus und Offline-Snapshot | UX und Wiederanlauf | Browsergerät, nicht autoritativ |
 
-ASAS enthält keine Analytics-, Ad-Tracking- oder Drittanbieter-Pixel. Daten werden nur an den Hosting-/Identitätsanbieter weitergegeben, soweit das für App, D1, R2 und Auslieferung erforderlich ist.
+ASAS enthält keine Analytics-, Ad-Tracking- oder Drittanbieter-Pixel. Daten werden nur an Hosting-/Identitätsanbieter weitergegeben, soweit das für Sites, D1, R2 und Auslieferung erforderlich ist.
 
 ## Datensparsamkeit
 
 - E-Mail ist optional und kein Zugriffsschlüssel.
 - Story-Medien werden lokal verarbeitet.
-- Logs enthalten keine Request-Payloads, Reflexionen oder Accountdaten.
+- App-Logs enthalten keine Request-Payloads oder Reflexionen; Hosting-Logs redigieren Auth-Cookies und Identitätswerte.
 - Avatare werden nicht in D1 dupliziert.
 - Der Export enthält keine interne Provider-ID und keine R2-Objektschlüssel.
 
 ## Nutzerrechte – technischer Stand
 
-- **Auskunft/Portabilität:** `GET /api/account` liefert einen owner-scoped JSON-Export.
-- **Löschung:** `DELETE /api/account` entfernt Profil, Avatar, Zyklen, Fokusse, Checks, Limits und den ASAS-User nach exakter Bestätigung.
+- **Auskunft/Portabilität:** Die bestehende Profilseite bietet einen owner-scoped JSON-Export über `GET /api/account`.
+- **Löschung:** Die Profilseite verlangt exakt `ASAS ACCOUNT LÖSCHEN`; `DELETE /api/account` entfernt Profil, Avatar, Zyklen, Fokusse, Checks, Limits und ASAS-User. Danach werden lokale ASAS-Speicherstände entfernt und `/` neu geladen.
 - **Berichtigung:** Profilfelder sind editierbar; der Username ist produktbedingt 28 Tage gesperrt.
 - **Einschränkung/Widerspruch:** noch kein eigener Workflow; organisatorisch zu definieren.
 
-Export und Löschung besitzen noch keine freigegebene UI. Nach serverseitiger Löschung kann ein neuer Request mit derselben externen Identität einen leeren ASAS-User neu anlegen; das externe Sites-/ChatGPT-Konto bleibt bestehen. Ein Lösch-UI muss zusätzlich den lokalen Snapshot und alle UI-Präferenzen auf dem Gerät entfernen.
+Export und Löschung wurden am 11. August 2026 mit Nutzer A in der isolierten Staging-Umgebung real geprüft. Der Export lieferte 200. Nach der Löschung erschien wieder Phase 1/7; das externe ChatGPT-/Sites-Konto blieb bestehen.
+
+## Reale Staging-Prüfung
+
+- Private HTTPS-Site mit echter ChatGPT-Anmeldung und genau einem zugelassenen Owner.
+- Neuer leerer D1-Account, Profil, Username-Cooldown, Zyklus und Reload-Persistenz bestätigt.
+- PNG-Avatar real nach R2 hochgeladen und owner-scoped mit 200 abgerufen.
+- Anonyme Requests sowie direkte Requests mit gefälschten `oai-authenticated-user-*`-Headern wurden am Sites-Edge mit 401 beendet.
+- Account-Delete räumte die für den Test erzeugten D1-/R2-Daten auf.
+- Ein zweiter realer Nutzer und damit die gehostete Isolation gegen fremde IDs sind noch nicht geprüft.
 
 ## Aufbewahrung
 
-Im Code gibt es noch keine automatische Aufbewahrungs- oder Löschfrist. Produkt und Datenschutzverantwortliche müssen vor einer öffentlichen Beta festlegen:
+Im Code gibt es keine automatische Aufbewahrungs- oder Löschfrist. Vor einer Creator Beta müssen Produkt und Datenschutzverantwortliche festlegen:
 
-- wie lange abgeschlossene Zyklen und Reflexionen gespeichert werden,
-- ob inaktive Accounts automatisch gelöscht werden,
-- wie lange Backups und Hosting-Logs bestehen,
-- wie ein Restore mit bereits gelöschten Accounts behandelt wird.
+- Aufbewahrung abgeschlossener Zyklen und Reflexionen,
+- automatische Löschung inaktiver Accounts,
+- Aufbewahrung von D1-Time-Travel/Backups und Hosting-Logs,
+- Behandlung bereits gelöschter Accounts bei einem Restore,
+- Lösch-SLA und Kontaktweg.
 
 ## Technische Schutzmaßnahmen
 
-- stabile pseudonyme User-ID und konsequentes Owner-Scoping
-- Fremdschlüssel, Unique-Indizes und Integritäts-Checks in D1
+- stabile pseudonyme User-ID und Owner-Scoping jeder privaten Abfrage
+- owner-only Sites-Access-Policy; Edge entfernt nicht autorisierte Requests vor der App
+- Fremdschlüssel, Composite-FKs, Unique-Indizes und Integritäts-Checks in D1
+- D1-Sessions starten mit `first-primary`, damit sicherheitsrelevante Reads den aktuellen Primärstand sehen
 - serverseitige Zeit-, Status- und Scorelogik
-- enge Input-Allowlist, Body-Limits, Same-Origin-Prüfung und Rate Limits
-- private No-Store-Antworten und globale Browser-Sicherheitsheader
-- Avatar-MIME-/Signaturprüfung und zufällige R2-Keys
-- reproduzierbare Migrationen und automatisierte Isolation-/Race-Tests
+- Input-Allowlist, Body-Limits, Same-Origin-Prüfung und owner-scoped Rate Limits
+- `private, no-store` auf privaten APIs und globale Browser-Sicherheitsheader
+- Avatar-MIME-/Signaturprüfung, zufällige R2-Keys und owner-scoped Abruf
+- reproduzierbare Migrationen sowie automatisierte Isolation-, Race- und Löschtests
 
-## Vor öffentlicher Beta offen
+## Vor Creator Beta offen
 
-- Verantwortlicher, Rechtsgrundlage, Datenschutzerklärung und Kontaktweg benennen.
+- Zweiten realen Nutzer hinzufügen und Hosted-Cross-User-Test durchführen.
+- D1-Backup und kontrollierten Restore über einen autorisierten Adminzugang belegen.
+- Verantwortlichen, Rechtsgrundlage, Datenschutzerklärung und Kontaktweg benennen.
 - Hostingregionen, Unterauftragsverarbeiter und Datenverarbeitungsbedingungen dokumentieren.
-- Rollen, Adminzugriffe, Incident-Prozess und Lösch-SLA festlegen.
-- Aufbewahrungsfristen implementieren oder verbindlich dokumentieren.
-- Account-Export/Löschung mit Bestätigung und lokalem Cache-Cleanup in die UI integrieren.
+- Rollen, Adminzugriffe, Incident-Prozess, Aufbewahrungsfristen und Lösch-SLA festlegen.
