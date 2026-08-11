@@ -1724,6 +1724,39 @@
   background: var(--asas-surface-1);
 }
 
+.account-data-panel > div,
+.account-delete-panel > div,
+.account-delete-confirmation,
+.account-delete-confirmation label {
+  display: grid;
+  gap: 5px;
+}
+
+.account-data-panel p,
+.account-delete-panel p {
+  color: var(--asas-text-secondary);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.account-delete-confirmation {
+  gap: 10px;
+  padding-top: 4px;
+}
+
+.account-delete-confirmation label > span {
+  color: var(--asas-text-tertiary);
+  font-size: 10px;
+}
+
+.account-delete-confirmation input {
+  min-height: 46px;
+  padding: 0 13px;
+  background: var(--asas-surface-2);
+  font-size: 13px;
+  letter-spacing: 0.02em;
+}
+
 .profile-panel-row {
   display: flex;
   align-items: center;

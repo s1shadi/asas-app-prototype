@@ -135,3 +135,17 @@ test("keeps private profile data out of the offline cache", async () => {
   assert.match(avatarRoute, /hasValidImageSignature/);
   assert.match(avatarRoute, /X-Content-Type-Options/);
 });
+
+test("exposes owner-scoped account export and confirmed deletion in the existing profile UI", async () => {
+  const source = await readFile(new URL("../app/asas-app.tsx", import.meta.url), "utf8");
+  const storage = await readFile(new URL("../app/lib/storage.ts", import.meta.url), "utf8");
+
+  assert.match(source, /Meine Daten exportieren/);
+  assert.match(source, /fetch\("\/api\/account", \{ cache: "no-store" \}\)/);
+  assert.match(source, /method: "DELETE"/);
+  assert.match(source, /deleteConfirmation !== "ASAS ACCOUNT LÖSCHEN"/);
+  assert.match(source, /await clearAccountState\(\)/);
+  assert.match(source, /window\.location\.assign\("\/"\)/);
+  assert.match(storage, /window\.localStorage, window\.sessionStorage/);
+  assert.match(storage, /startsWith\("asas"\)/);
+});

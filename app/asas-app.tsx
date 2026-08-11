@@ -15,7 +15,7 @@ import {
   resultForScore,
   scoreForCompleted,
 } from "./lib/asas-logic.mjs";
-import { clearState, loadState, saveState } from "./lib/storage";
+import { clearAccountState, clearState, loadState, saveState } from "./lib/storage";
 import { migrateAppState } from "./lib/onboarding-migration.mjs";
 import { Bell, BookOpen, Check, ChevronLeft, ChevronRight, CircleHelp, Flame, Info, Lock, Share2, Shield, UserRound, X } from "lucide-react";
 import { StoryStudio } from "./story-studio";
@@ -2263,6 +2263,10 @@ function ProfileView({
   const [avatarPreview, setAvatarPreview] = useState("");
   const [checkTimeStatus, setCheckTimeStatus] = useState<"idle" | "saving" | "saved">("idle");
   const [checkTimeError, setCheckTimeError] = useState("");
+  const [accountAction, setAccountAction] = useState<"idle" | "exporting" | "deleting">("idle");
+  const [accountError, setAccountError] = useState("");
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteConfirmation, setDeleteConfirmation] = useState("");
   const [notificationStatus, setNotificationStatus] = useState<NotificationPermission | "unsupported">(
     () => typeof window !== "undefined" && "Notification" in window ? Notification.permission : "unsupported",
   );
@@ -2389,6 +2393,51 @@ function ProfileView({
     } catch (error) {
       setCheckTimeError(error instanceof Error ? error.message : "Check-Zeit konnte nicht gespeichert werden.");
       setCheckTimeStatus("idle");
+    }
+  };
+  const exportAccount = async () => {
+    if (accountAction !== "idle") return;
+    setAccountAction("exporting");
+    setAccountError("");
+    try {
+      const response = await fetch("/api/account", { cache: "no-store" });
+      if (!response.ok) {
+        const data = (await response.json().catch(() => ({}))) as { error?: string };
+        throw new Error(data.error || "Deine Daten konnten nicht exportiert werden.");
+      }
+      const downloadUrl = URL.createObjectURL(await response.blob());
+      const link = document.createElement("a");
+      link.href = downloadUrl;
+      link.download = "asas-account-export.json";
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(downloadUrl);
+    } catch (error) {
+      setAccountError(error instanceof Error ? error.message : "Deine Daten konnten nicht exportiert werden.");
+    } finally {
+      setAccountAction("idle");
+    }
+  };
+  const deleteAccount = async () => {
+    if (accountAction !== "idle" || deleteConfirmation !== "ASAS ACCOUNT LÖSCHEN") return;
+    setAccountAction("deleting");
+    setAccountError("");
+    try {
+      const response = await fetch("/api/account", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ confirmation: deleteConfirmation }),
+      });
+      const data = (await response.json().catch(() => ({}))) as { deleted?: boolean; error?: string };
+      if (!response.ok || !data.deleted) {
+        throw new Error(data.error || "Dein ASAS-Account konnte nicht gelöscht werden.");
+      }
+      await clearAccountState();
+      window.location.assign("/");
+    } catch (error) {
+      setAccountError(error instanceof Error ? error.message : "Dein ASAS-Account konnte nicht gelöscht werden.");
+      setAccountAction("idle");
     }
   };
   const demoDay = state.demo.enabled ? dateKeyLocal(new Date(state.demo.nowIso)) : cycle.startDay;
@@ -2566,11 +2615,67 @@ function ProfileView({
         )}
 
         {page === "account" && (
-          <section className="profile-panel">
-            <p className="profile-dev-note">
-              Dein ASAS-Account verwendet die sichere Anmeldung der Hosting-Umgebung. Private Zyklusdaten sind deinem internen Nutzerkonto zugeordnet.
-            </p>
-          </section>
+          <>
+            <section className="profile-panel account-data-panel">
+              <div>
+                <strong>Deine Daten</strong>
+                <p>Exportiere Profil, Fokusse, Zyklen, Daily Checks und Reflexionen als JSON-Datei.</p>
+              </div>
+              <button
+                type="button"
+                className="secondary-button"
+                disabled={accountAction !== "idle"}
+                onClick={() => void exportAccount()}
+              >
+                {accountAction === "exporting" ? "Export wird erstellt …" : "Meine Daten exportieren"}
+              </button>
+            </section>
+            <section className="profile-panel account-delete-panel">
+              <div>
+                <strong>ASAS-Account löschen</strong>
+                <p>Entfernt deine ASAS-Daten und dein Profilbild dauerhaft. Dein externes Anmeldekonto bleibt bestehen.</p>
+              </div>
+              {!deleteOpen ? (
+                <button type="button" className="danger-button" onClick={() => setDeleteOpen(true)}>
+                  Accountlöschung öffnen
+                </button>
+              ) : (
+                <div className="account-delete-confirmation">
+                  <label>
+                    <span>Zur Bestätigung eingeben</span>
+                    <input
+                      value={deleteConfirmation}
+                      autoCapitalize="characters"
+                      autoComplete="off"
+                      spellCheck={false}
+                      placeholder="ASAS ACCOUNT LÖSCHEN"
+                      onChange={(event) => setDeleteConfirmation(event.target.value)}
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    className="danger-button solid"
+                    disabled={deleteConfirmation !== "ASAS ACCOUNT LÖSCHEN" || accountAction !== "idle"}
+                    onClick={() => void deleteAccount()}
+                  >
+                    {accountAction === "deleting" ? "Account wird gelöscht …" : "ASAS-Account dauerhaft löschen"}
+                  </button>
+                  <button
+                    type="button"
+                    className="text-button"
+                    disabled={accountAction !== "idle"}
+                    onClick={() => {
+                      setDeleteOpen(false);
+                      setDeleteConfirmation("");
+                    }}
+                  >
+                    Abbrechen
+                  </button>
+                </div>
+              )}
+              {accountError && <p className="profile-error" role="alert">{accountError}</p>}
+            </section>
+          </>
         )}
 
         {page === "privacy" && (
