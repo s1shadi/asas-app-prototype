@@ -10,6 +10,7 @@ let time;
 let stateRoute;
 let dailyCheckRoute;
 let accountRoute;
+let harnessPolicy;
 
 before(async () => {
   vite = await createServer({
@@ -25,6 +26,7 @@ before(async () => {
   stateRoute = await vite.ssrLoadModule("/app/api/state/route.ts");
   dailyCheckRoute = await vite.ssrLoadModule("/app/api/daily-checks/route.ts");
   accountRoute = await vite.ssrLoadModule("/app/api/account/route.ts");
+  harnessPolicy = await vite.ssrLoadModule("/app/%5F%5Fsecurity-test/harness-policy.ts");
 });
 
 after(async () => {
@@ -233,4 +235,53 @@ test("private API errors never expose stack traces", async () => {
   assert.equal(response.headers.get("cache-control"), "private, no-store");
   const body = await response.text();
   assert.doesNotMatch(body, /private database detail|at .*\.ts/);
+});
+
+test("security harness is explicitly enabled only by the staging environment", () => {
+  assert.equal(harnessPolicy.isSecurityHarnessEnabled(undefined), false);
+  assert.equal(harnessPolicy.isSecurityHarnessEnabled({}), false);
+  assert.equal(
+    harnessPolicy.isSecurityHarnessEnabled({ ASAS_SECURITY_HARNESS_ENABLED: "false" }),
+    false,
+  );
+  assert.equal(
+    harnessPolicy.isSecurityHarnessEnabled({ ASAS_SECURITY_HARNESS_ENABLED: "true" }),
+    true,
+  );
+});
+
+test("security harness permits only fixed same-origin ASAS requests", () => {
+  const request = harnessPolicy.createHarnessFetchRequest(
+    "/api/cycles",
+    "PATCH",
+    {
+      body: { cycleId: "786d7234-9e73-402e-867f-8b66c2b390f7", checkTime: "23:00" },
+      headers: { Authorization: "Bearer forbidden" },
+      userId: "forbidden-identity-override",
+    },
+  );
+
+  assert.match(request.url, /^\/api\/cycles(?:\?|$)/);
+  assert.equal(request.init.credentials, "same-origin");
+  assert.deepEqual(request.init.headers, { "Content-Type": "application/json" });
+  assert.doesNotMatch(request.url, /forbidden-identity-override|Authorization/i);
+  assert.throws(
+    () => harnessPolicy.createHarnessFetchRequest("https://attacker.test/collect", "GET"),
+    /not allowlisted/,
+  );
+  assert.throws(
+    () => harnessPolicy.createHarnessFetchRequest("/api/state", "DELETE"),
+    /not allowlisted/,
+  );
+  assert.deepEqual(
+    Object.keys(harnessPolicy.HARNESS_ENDPOINT_METHODS).sort(),
+    [
+      "/api/account",
+      "/api/cycles",
+      "/api/daily-checks",
+      "/api/profile",
+      "/api/profile/avatar",
+      "/api/state",
+    ],
+  );
 });
